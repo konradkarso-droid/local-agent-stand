@@ -14,11 +14,16 @@ on:
         type: choice
         options:
           - qwen/qwen3-coder
+          - qwen/qwen3-235b-a22b
           - qwen/qwen-max
           - deepseek/deepseek-chat
           - deepseek/deepseek-reasoner
           - claude-sonnet-4-5
           - gpt-4o
+      custom_model:
+        description: 'Или впишите любую модель вручную (необязательно)'
+        required: false
+        type: string
 
   issue_comment:
     types: [created]
@@ -43,7 +48,7 @@ jobs:
         with:
           openai_api_key: ${{ secrets.PROXYAPI_KEY }}
           openai_base_url: https://proxyapi.ru
-          model: ${{ inputs.model || 'qwen/qwen3-coder' }}
+          model: ${{ inputs.custom_model || inputs.model || 'qwen/qwen3-coder' }}
           prompt: ${{ inputs.task }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
