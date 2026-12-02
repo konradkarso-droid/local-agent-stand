@@ -1,0 +1,87 @@
+from http.server import HTTPServer
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from helene_bridge import MODEL_ID, make_handler, sandbox_command
+from app import model_sandbox
+
+
+class BridgeTest(unittest.TestCase):
+    def setUp(self):
+        self.seen = []
+
+        def ask(wire, _limit):
+            self.seen.append(json.loads(wire))
+            return json.dumps({
+                "content": "Готово", "finish_reason": "stop",
+                "usage": {"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6},
+            }).encode()
+
+        server = HTTPServer(("127.0.0.1", 0), make_handler("test-key", ask, 1))
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.url = f"http://127.0.0.1:{server.server_port}/v1"
+        self.payload = {
+            "model": MODEL_ID,
+            "messages": [{"role": "system", "content": "Ответьте кратко"},
+                         {"role": "user", "content": "Скажите «готово»"}],
+            "max_tokens": 1500,
+            "tools": [{"type": "function", "function": {"name": "example"}}],
+        }
+
+    def request(self, route, payload=None, authorized=True):
+        headers = {"Authorization": "Bearer test-key"} if authorized else {}
+        raw = json.dumps(payload).encode() if payload is not None else None
+        with urlopen(Request(self.url + route, raw, headers), timeout=3) as reply:
+            return reply.read()
+
+    def test_models_and_stream_as_requested_by_helene(self):
+        self.assertEqual(json.loads(self.request("/models"))["data"][0]["id"], MODEL_ID)
+        payload = {**self.payload, "stream": True, "stream_options": {"include_usage": True}}
+        raw = self.request("/chat/completions", payload).decode().split("\n\n")
+        chunks = [json.loads(row[6:]) for row in raw if row and row != "data: [DONE]"]
+        self.assertIn("data: [DONE]", raw)
+        self.assertEqual(chunks[0]["choices"][0]["delta"]["content"], "Готово")
+        self.assertEqual(chunks[1]["choices"][0]["finish_reason"], "stop")
+        self.assertEqual(chunks[2]["usage"]["total_tokens"], 6)
+        self.assertEqual(self.seen, [{"messages": self.payload["messages"], "max_tokens": 512}])
+
+    def test_failed_authorization_and_forced_tools_do_not_spend_budget(self):
+        with self.assertRaises(HTTPError) as error:
+            self.request("/chat/completions", self.payload, authorized=False)
+        self.assertEqual(error.exception.code, 401)
+        forced = {**self.payload, "tool_choice": "required"}
+        with self.assertRaises(HTTPError) as error:
+            self.request("/chat/completions", forced)
+        self.assertEqual(error.exception.code, 400)
+        result = json.loads(self.request("/chat/completions", self.payload))
+        self.assertEqual(result["choices"][0]["message"]["content"], "Готово")
+        with self.assertRaises(HTTPError) as error:
+            self.request("/chat/completions", self.payload)
+        self.assertEqual(error.exception.code, 429)
+        self.assertEqual(len(self.seen), 1)
+
+    def test_namespace_command_has_identical_boundary(self):
+        with TemporaryDirectory() as base:
+            weights = Path(base) / "test.gguf"
+            weights.write_bytes(b"GGUF")
+            worker = Path(base) / "worker.py"
+            worker.touch()
+            original = model_sandbox.command(weights)
+            adapted = sandbox_command(model_sandbox, weights, worker)
+            index = original.index(str(model_sandbox.SERVE))
+            self.assertEqual(adapted[index], str(worker))
+            self.assertEqual(adapted[:index], original[:index])
+            self.assertEqual(adapted[index + 1:], original[index + 1:])
+
+
+if __name__ == "__main__":
+    unittest.main()
