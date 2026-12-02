@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+from subprocess import CalledProcessError
 import sys
 import tempfile
 import time
@@ -170,8 +171,10 @@ def main():
     parser.add_argument("link", help="Публичная ссылка Hugging Face, использованная при загрузке GGUF")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--calls", type=int, choices=range(1, 101), metavar="1–100", default=20)
+    parser.add_argument("--phone-bind", metavar="IP", help="включить канал TXT на локальном IPv4")
+    parser.add_argument("--phone-port", type=int, default=8766)
     args = parser.parse_args()
-    if not 1024 <= args.port <= 65535:
+    if not (1024 <= args.port <= 65535 and 1024 <= args.phone_port <= 65535):
         parser.error("Порт должен быть от 1024 до 65535.")
     try:
         source = start.prepare()
@@ -202,16 +205,24 @@ def main():
             worker = Path(__file__).with_name("helene_worker.py")
             link = ModelLink(sandbox_command(model_sandbox, verified, worker), timeout=300,
                              isolated=True, sandboxed=True)
-            resources.callback(link.close, force=True)
+            def close_model():
+                if not link.dead:
+                    link.close(force=True)
+
+            resources.callback(close_model)
             key = secrets.token_urlsafe(24)
             server = resources.enter_context(HTTPServer(("127.0.0.1", args.port),
                                                          make_handler(key, link.ask, args.calls)))
             print(f"Адрес OpenAI Chat: http://127.0.0.1:{args.port}/v1\n"
                   f"Модель: {MODEL_ID}\nКлюч: {key}\nОстановить: Ctrl+C", flush=True)
+            if args.phone_bind:
+                from phone_bridge import start_phone
+                start_phone(resources, args.phone_bind, args.phone_port, start.STATE, link.ask, args.calls)
+                resources.callback(close_model)
             server.serve_forever()
     except KeyboardInterrupt:
         return 0
-    except (OSError, RuntimeError, ValueError) as exc:
+    except (OSError, RuntimeError, ValueError, CalledProcessError) as exc:
         print(f"Мост Hélène: {exc}", file=sys.stderr)
         return 1
     return 0
