@@ -46,15 +46,16 @@ jobs:
       - name: Install Qwen Code
         run: npm install -g @qwen-code/qwen-code
 
-      - name: Run Qwen Code
+      - name: Run Qwen Code and Create PR
         env:
           OPENAI_API_KEY: ${{ secrets.AGENT_TOKEN }}
-          OPENAI_BASE_URL: https://api.proxyapi.ru/v1
+          OPENAI_BASE_URL: https://proxyapi.ru
           OPENAI_MODEL: ${{ inputs.custom_model || inputs.model || 'qwen/qwen3-coder' }}
           TASK_PROMPT: ${{ inputs.task }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git config user.name "Qwen Bot"
-          git config user.email "qwen-bot@users.noreply.github.com"
+          git config user.email "qwen-bot@://github.com"
           BRANCH="qwen/task-${{ github.run_number }}"
           git checkout -b "$BRANCH"
           qwen -p "$TASK_PROMPT" --auth-type openai --yolo
@@ -62,6 +63,7 @@ jobs:
             git add -A
             git commit -m "feat: $TASK_PROMPT"
             git push origin "$BRANCH"
+            gh pr create --title "Qwen: $TASK_PROMPT" --body "Автоматически создано моделью \`$OPENAI_MODEL\` по задаче: $TASK_PROMPT" --base main --head "$BRANCH"
           else
             echo "Изменений в файлах не было"
           fi
