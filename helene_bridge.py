@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import ExitStack
+import hashlib
 from hmac import compare_digest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -16,6 +17,7 @@ import time
 from urllib.parse import unquote, urlsplit
 
 import start
+from journal import Journal
 
 MODEL_ID = "sandbox-gguf"
 MAX_BODY = 48 * 1024
@@ -56,7 +58,7 @@ def normalize(request):
     return wire
 
 
-def make_handler(token, ask, calls):
+def make_handler(token, ask, calls, journal):
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
             super().setup()
@@ -116,6 +118,10 @@ def make_handler(token, ask, calls):
 
             calls -= 1
             print(f"Запрос к GGUF. Осталось вызовов: {calls}.", flush=True)
+            key = "chatcmpl-" + secrets.token_hex(12)
+            with journal.transaction() as db:
+                db.execute("INSERT INTO journal VALUES (?, 'helene', ?, 'running', NULL)",
+                           (key, hashlib.sha256(wire).hexdigest()))
             raw = ask(wire, MAX_RESULT)
             try:
                 response = json.loads(raw) if raw else {}
@@ -125,10 +131,12 @@ def make_handler(token, ask, calls):
                 if not isinstance(content, str) or not content.strip() or reason not in ("stop", "length"):
                     raise ValueError(response.get("error", "Движок GGUF не вернул текст."))
             except (ValueError, AttributeError, OSError) as exc:
+                journal.finish(key, "failed", None)
                 self.error(502, str(exc))
                 return
 
-            meta = {"id": "chatcmpl-" + secrets.token_hex(12), "created": int(time.time()), "model": MODEL_ID}
+            journal.finish(key, "done", content)
+            meta = {"id": key, "created": int(time.time()), "model": MODEL_ID}
             if request.get("stream") is True:
                 self.stream(meta, content, reason, usage, request.get("stream_options"))
                 return
@@ -211,8 +219,9 @@ def main():
 
             resources.callback(close_model)
             key = secrets.token_urlsafe(24)
+            journal = Journal(start.STATE / "journal.sqlite3")
             server = resources.enter_context(HTTPServer(("127.0.0.1", args.port),
-                                                         make_handler(key, link.ask, args.calls)))
+                                                         make_handler(key, link.ask, args.calls, journal)))
             print(f"Адрес OpenAI Chat: http://127.0.0.1:{args.port}/v1\n"
                   f"Модель: {MODEL_ID}\nКлюч: {key}\nОстановить: Ctrl+C", flush=True)
             if args.phone_bind:
