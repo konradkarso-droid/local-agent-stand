@@ -1,6 +1,25 @@
 name: Qwen Code Assistant
 
 on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: 'Что нужно сделать в коде?'
+        required: true
+        type: string
+      model:
+        description: 'Выберите нейросеть из списка'
+        required: true
+        default: 'qwen/qwen3-coder'
+        type: choice
+        options:
+          - qwen/qwen3-coder
+          - qwen/qwen-max
+          - deepseek/deepseek-chat
+          - deepseek/deepseek-reasoner
+          - claude-sonnet-4-5
+          - gpt-4o
+
   issue_comment:
     types: [created]
 
@@ -11,7 +30,7 @@ permissions:
 
 jobs:
   qwen-coder:
-    if: contains(github.event.comment.body, '@qwen')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.comment.body, '@qwen')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -24,6 +43,7 @@ jobs:
         with:
           openai_api_key: ${{ secrets.PROXYAPI_KEY }}
           openai_base_url: https://proxyapi.ru
-          model: qwen/qwen3-coder
+          model: ${{ inputs.model || 'qwen/qwen3-coder' }}
+          prompt: ${{ inputs.task }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
