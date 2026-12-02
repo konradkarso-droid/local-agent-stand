@@ -25,17 +25,12 @@ on:
         required: false
         type: string
 
-  issue_comment:
-    types: [created]
-
 permissions:
   contents: write
   pull-requests: write
-  issues: write
 
 jobs:
   qwen-coder:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.comment.body, '@qwen')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -43,12 +38,30 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Run Qwen Code Action
-        uses: QwenLM/qwen-code-action@v1
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          openai_api_key: ${{ secrets.PROXYAPI_KEY }}
-          openai_base_url: https://proxyapi.ru
-          openai_model: ${{ inputs.custom_model || inputs.model || 'qwen/qwen3-coder' }}
-          prompt: ${{ inputs.task }}
+          node-version: '20'
+
+      - name: Install Qwen Code
+        run: npm install -g @qwen-code/qwen-code
+
+      - name: Run Qwen Code
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.PROXYAPI_KEY }}
+          OPENAI_BASE_URL: https://proxyapi.ru
+          OPENAI_MODEL: ${{ inputs.custom_model || inputs.model || 'qwen/qwen3-coder' }}
+          TASK_PROMPT: ${{ inputs.task }}
+        run: |
+          git config user.name "Qwen Bot"
+          git config user.email "qwen-bot@://github.com"
+          BRANCH="qwen/task-${{ github.run_number }}"
+          git checkout -b "$BRANCH"
+          qwen -p "$TASK_PROMPT" --yolo
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -m "feat: $TASK_PROMPT"
+            git push origin "$BRANCH"
+          else
+            echo "Изменений в файлах не было"
+          fi
