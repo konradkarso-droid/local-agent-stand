@@ -48,7 +48,7 @@ jobs:
 
       - name: Run Qwen Code
         env:
-          OPENAI_API_KEY: ${{ secrets.PROXYAPI_KEY }}
+          OPENAI_API_KEY: ${{ secrets.AGENT_TOKEN }}
           OPENAI_BASE_URL: https://proxyapi.ru
           OPENAI_MODEL: ${{ inputs.custom_model || inputs.model || 'qwen/qwen3-coder' }}
           TASK_PROMPT: ${{ inputs.task }}
