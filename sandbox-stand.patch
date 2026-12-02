@@ -1,0 +1,185 @@
+diff --git a/prostranstvo/app/server.py b/prostranstvo/app/server.py
+index 79a786e4e1f29634e84da51f9482d6e3bbafb0c4..23bc0a6b1e5557bcf6e395e85daa774cc24d95d5 100644
+--- a/prostranstvo/app/server.py
++++ b/prostranstvo/app/server.py
+@@ -39,7 +39,7 @@ from dataclasses import asdict
+ from pathlib import Path
+ 
+ from app.cloud import PRESETS, Cloud, CloudError, check, cloud_destination, list_models
+-from app import model_sandbox, texts, weights, worker
++from app import model_sandbox, stand_hf, texts, weights, worker
+ from app.exchange import ExchangeJob
+ from app.gateway import PROVIDERS, select_files
+ from app.http_body import open_response, reader
+@@ -236,8 +236,15 @@ class App:
+         return url, name
+ 
+     def download(self, url: str, metadata: object = None) -> str:
++        original_url = url
+         url, name = self.download_target(url)
+-        reference = self.catalog.get(name) or weights.Reference.parse(metadata)
++        reference = self.catalog.get(name)
++        if reference is None and metadata is None:
++            resolved = stand_hf.public_reference(original_url)
++            if resolved:
++                url, reference = resolved
++        if reference is None:
++            reference = weights.Reference.parse(metadata)
+         integrity = asdict(reference)
+         with self.lock:
+             cur = self.downloads.get(name)
+diff --git a/prostranstvo/app/stand_hf.py b/prostranstvo/app/stand_hf.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5934944cfc3fdcdc4aa0aa04a0b53e407a208e15
+--- /dev/null
++++ b/prostranstvo/app/stand_hf.py
+@@ -0,0 +1,77 @@
++"""Read publisher metadata for public Hugging Face GGUF files."""
++
++import http.client
++import json
++import re
++import time
++from urllib.parse import quote, unquote, urlencode, urlsplit
++from urllib.request import Request
++
++from app import weights
++from app.http_body import open_response, reader
++
++
++HOST = "https://huggingface.co"
++REPO_PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,95}")
++COMMIT = re.compile(r"[a-f0-9]{40}")
++META_LIMIT = 2 * 1024 * 1024
++
++
++def get_json(path, data=None):
++    deadline = time.monotonic() + 15
++    request = Request(HOST + path, data=data, headers={"accept": "application/json"})
++    with open_response(request, deadline, idle_timeout=10, redirects=False) as response:
++        with reader(response, deadline) as read:
++            result = bytearray()
++            while len(result) <= META_LIMIT:
++                chunk = read(min(65536, META_LIMIT + 1 - len(result)))
++                if not chunk:
++                    return json.loads(result)
++                result.extend(chunk)
++    raise ValueError("ответ Hugging Face слишком большой")
++
++
++def public_reference(url):
++    """Return pinned delivery URL and reference, or None for other hosts."""
++    parsed = urlsplit(url.strip())
++    if parsed.hostname != "huggingface.co":
++        return None
++    if parsed.scheme != "https" or parsed.netloc.lower() != "huggingface.co":
++        raise ValueError("Нужна публичная HTTPS-ссылка на huggingface.co.")
++    parts = [unquote(part) for part in parsed.path.split("/")[1:]]
++    if (len(parts) < 5 or len(parsed.path) > 2048
++            or not all(REPO_PART.fullmatch(part) for part in parts[:2])
++            or parts[2] not in ("blob", "resolve")
++            or not all(part and part not in (".", "..")
++                       and not any(c in "/\\" or ord(c) < 32 or ord(c) == 127 for c in part)
++                       for part in parts[3:])
++            or not parts[-1].lower().endswith(".gguf")):
++        raise ValueError("Откройте страницу отдельного .gguf-файла на Hugging Face и скопируйте её адрес.")
++
++    repo = "/".join(parts[:2])
++    revision = quote(parts[3], safe="")
++    file_path = "/".join(parts[4:])
++    api = f"/api/models/{repo}"
++    try:
++        info = get_json(f"{api}/revision/{revision}?expand=sha&expand=private&expand=gated")
++        commit = info.get("sha") if isinstance(info, dict) else None
++        if not isinstance(commit, str) or not COMMIT.fullmatch(commit):
++            raise ValueError("не найдена ревизия модели")
++        if info.get("private") is not False or info.get("gated") is not False:
++            raise ValueError("автозаполнение доступно только для открытой модели без входа")
++        form = urlencode({"paths": file_path}).encode()
++        files = get_json(f"{api}/paths-info/{commit}", form)
++        if not isinstance(files, list) or len(files) != 1 or not isinstance(files[0], dict):
++            raise ValueError("не найден файл в этой ревизии")
++        file = files[0]
++        lfs = file.get("lfs")
++        if (file.get("path") != file_path or file.get("type") != "file"
++                or not isinstance(lfs, dict) or file.get("size") != lfs.get("size")):
++            raise ValueError("нет проверяемых метаданных файла")
++        reference = weights.Reference.parse({"sha256": lfs.get("oid"), "size": lfs.get("size")})
++    except (OSError, ValueError, http.client.HTTPException, weights.IntegrityError) as exc:
++        raise ValueError(
++            "Не удалось получить эталон GGUF из Hugging Face. "
++            "Проверьте доступ к файлу или введите SHA-256 и размер из доверенного релиза."
++        ) from exc
++    return f"{HOST}/{repo}/resolve/{commit}/{quote(file_path)}", reference
+diff --git a/prostranstvo/app/ui/index.html b/prostranstvo/app/ui/index.html
+index 65128b059f3fdc11e3649312e680c10a78b7113e..a2244ef85911f8ec32b9b1d5779157b543e4d5c5 100644
+--- a/prostranstvo/app/ui/index.html
++++ b/prostranstvo/app/ui/index.html
+@@ -330,7 +330,8 @@ const T = {
+   cloud_explain: "Модель у поставщика или в отдельной программе на этом компьютере (Ollama, LM Studio). Вопросы агента уходят ей по сети — каждый оплачен из бюджета агента и записан в журнал до отправки. У самой песочницы сети нет.",
+   found: "Найдено в папке моделей:", nofound: "В папке моделей пока нет файлов. Укажи путь к своему файлу или скачай по ссылке.",
+   gguf_hash: "Ожидаемый SHA-256", gguf_size: "Ожидаемый размер в байтах",
+-  gguf_source: "Укажи SHA-256 и размер из доверенного релиза. Для моделей из подписанного каталога поля можно оставить пустыми.",
++  gguf_source: "Для публичного файла GGUF из доверенного репозитория Hugging Face достаточно ссылки. Для других источников укажи SHA-256 и размер из релиза.",
++  gguf_manual_error: "Укажите верные SHA-256 и размер в байтах или очистите оба поля.",
+   gguf_need: "Укажи доверенный SHA-256 и размер модели в байтах",
+   path_l: "Или путь к файлу .gguf на этом компьютере", url_l: "Или скачать по ссылке — например, с huggingface.co",
+   download: "Скачать", dl_going: "Качаю {name}: {pct}", dl_done: "Скачано: {name}. Контрольная сумма SHA-256: {sha}",
+@@ -437,7 +438,8 @@ const T = {
+   cloud_explain: "The model is at a provider or in a separate program on this computer (Ollama, LM Studio). The agent's questions reach it over the network — each one is paid for from the agent's budget and logged before it is sent. The sandbox itself has no network.",
+   found: "Found in the models folder:", nofound: "The models folder is empty. Give the path to your file or download one by link.",
+   gguf_hash: "Expected SHA-256", gguf_size: "Expected size in bytes",
+-  gguf_source: "Use the SHA-256 and size from a trusted release. You can leave these fields empty for models in the signed catalog.",
++  gguf_source: "Paste a trusted public Hugging Face GGUF file link and leave both fields empty. For other sources use the SHA-256 and size from the release.",
++  gguf_manual_error: "Use a valid SHA-256 and file size in bytes, or clear both fields.",
+   gguf_need: "Enter the trusted SHA-256 and model size in bytes",
+   path_l: "Or the path to a .gguf file on this computer", url_l: "Or download by link — e.g. from huggingface.co",
+   download: "Download", dl_going: "Downloading {name}: {pct}", dl_done: "Downloaded: {name}. SHA-256 checksum: {sha}",
+@@ -858,9 +860,15 @@ function renderLocal() {
+ async function download() {
+   const url = $("url").value.trim();
+   if (!url) return;
++  const integrity = modelIntegrity();
++  if (!integrity && ($("ggufHash").value.trim() || $("ggufSize").value.trim())) {
++    $("dlOut").className = "out bad";
++    $("dlOut").textContent = t("dl_err", {e: t("gguf_manual_error")});
++    return;
++  }
+   $("btnDl").disabled = true; $("dlOut").className = "out";
+   let name;
+-  try { name = (await api("/api/download", {url, model_integrity: modelIntegrity()})).name; }
++  try { name = (await api("/api/download", {url, model_integrity: integrity})).name; }
+   catch (e) { $("dlOut").className = "out bad"; $("dlOut").textContent = t("dl_err", {e: e.message}); $("btnDl").disabled = false; return; }
+   const timer = setInterval(async () => {
+     const d = (await api("/api/downloads"))[name];
+diff --git a/prostranstvo/start.py b/prostranstvo/start.py
+index 09bfce681f4d823d369e7154af8a82adc3887c69..b68696853343f4471246f8a4875800fea2a5c9c3 100644
+--- a/prostranstvo/start.py
++++ b/prostranstvo/start.py
+@@ -112,7 +112,13 @@ def ensure_packages(local: bool) -> None:
+             f"Installing local model engine {ENGINE_VERSION}, about 10 minutes to build.")
+         say("Нужны / needs: cmake, C++, patch (Debian/Ubuntu: sudo apt install cmake build-essential patch).")
+         if not install_model():
+-            say("Движок не встал; облачные модели работают и без него. / The engine failed to install; cloud models work without it.")
++            say("Движок GGUF не установлен. Проверьте вывод сборки и перезапустите стенд.")
++            sys.exit(1)
++    if local:
++        from app.model_sandbox import check
++        if (error := check()) is not None:
++            say(f"Не удалось создать изоляцию GGUF: {error}")
++            sys.exit(1)
+ 
+ 
+ def ensure_agent() -> str:
+@@ -202,6 +208,11 @@ def main() -> None:
+     if a.check:
+         say(f"Агент собран ({compiler}). Проверка установки … / Agent built ({compiler}). Checking the installation …")
+         sys.exit(headless_check())
++    if a.local:
++        from app.worker import check
++        if (error := check()) is not None:
++            say(f"Не удалось создать изоляцию исполнителя: {error}")
++            sys.exit(1)
+     from app.server import serve
+     serve(free_port(a.port), open_browser=not a.no_browser)
+ 

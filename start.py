@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Prepare the pinned desktop Sandbox and open its local browser UI."""
+
+import argparse
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+STATE = ROOT / ".stand"
+CHECKOUT = STATE / "Sandbox"
+UPSTREAM = "https://github.com/konradkarso-droid/Sandbox.git"
+REVISION = "eff731c6aa18f601dc97bdb373b2f96d2999c8e0"
+PATCH = ROOT / "sandbox-stand.patch"
+
+
+def git(checkout, *args, capture=False):
+    return subprocess.run(
+        ["git", "-C", str(checkout), *args],
+        check=True, capture_output=capture, text=True,
+    ).stdout
+
+
+def prepare():
+    STATE.mkdir(exist_ok=True)
+    if not CHECKOUT.exists():
+        with tempfile.TemporaryDirectory(prefix="prepare-", dir=STATE) as staging:
+            incoming = Path(staging) / "Sandbox"
+            incoming.mkdir()
+            git(incoming, "init", "-q")
+            git(incoming, "fetch", "-q", "--depth=1", UPSTREAM, REVISION)
+            git(incoming, "checkout", "-q", "--detach", "FETCH_HEAD")
+            if git(incoming, "rev-parse", "HEAD", capture=True).strip() != REVISION:
+                raise RuntimeError("Git вернул другую ревизию Sandbox.")
+            git(incoming, "apply", "--index", str(PATCH))
+            incoming.rename(CHECKOUT)
+
+    head = git(CHECKOUT, "rev-parse", "HEAD", capture=True).strip()
+    if head != REVISION:
+        raise RuntimeError("Рабочая копия Sandbox изменилась. Сохраните данные перед переустановкой.")
+    if (git(CHECKOUT, "diff", "--name-only", capture=True).strip()
+            or git(CHECKOUT, "ls-files", "--others", "--exclude-standard", capture=True).strip()):
+        raise RuntimeError("В рабочей копии Sandbox есть изменения вне установочного патча.")
+    git(CHECKOUT, "apply", "--reverse", "--check", "--index", str(PATCH), capture=True)
+    expected = set(git(CHECKOUT, "apply", "--numstat", str(PATCH), capture=True)
+                   .strip().splitlines())
+    staged = set(git(CHECKOUT, "diff", "--cached", "--numstat", capture=True)
+                 .strip().splitlines())
+    if staged != expected:
+        raise RuntimeError("Рабочая копия Sandbox содержит другие установочные изменения.")
+    return CHECKOUT / "prostranstvo"
+
+
+def check_host(source):
+    for command in ("bwrap", "cmake", "c++", "patch"):
+        if shutil.which(command) is None:
+            raise RuntimeError(f"Нужна команда {command}. Установите зависимости из README.md.")
+    # Use the same namespace probe that Sandbox runs before loading a model.
+    code = ("from app.model_sandbox import check;"
+            "import sys;"
+            "error=check();"
+            "sys.exit(error if error is not None else 0)")
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=source, capture_output=True, text=True, timeout=10,
+    )
+    if result.returncode:
+        raise RuntimeError(
+            f"Не удалось создать изоляцию Sandbox: {result.stderr.strip()}\n"
+            "Используйте Linux с доступными пространствами имён. Загрузка модели остановлена."
+        )
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Установочный стенд локальной GGUF-модели")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--prepare", action="store_true", help="подготовить закреплённый код Sandbox")
+    modes.add_argument("--check-host", action="store_true", help="проверить зависимости и изоляцию без модели")
+    parser.add_argument("--no-browser", action="store_true", help="показать адрес в терминале")
+    args = parser.parse_args()
+
+    try:
+        if sys.platform != "linux" or platform.machine() != "x86_64":
+            raise RuntimeError("Этот установочный комплект рассчитан на Linux x86-64.")
+        if sys.version_info < (3, 11):
+            raise RuntimeError("Нужен Python 3.11 или новее.")
+        source = prepare()
+        if args.prepare:
+            print(f"Подготовлена Sandbox {REVISION}.")
+            return 0
+        check_host(source)
+        if args.check_host:
+            print("Системные зависимости и изоляция загрузчика доступны.")
+            return 0
+        launch = [sys.executable, str(source / "start.py"), "--local"]
+        if args.no_browser:
+            launch.append("--no-browser")
+        os.execv(sys.executable, launch)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+            print(exc.stderr.rstrip(), file=sys.stderr)
+        print(f"Стенд: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
