@@ -1,0 +1,29 @@
+name: Qwen Code Assistant
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  qwen-coder:
+    if: contains(github.event.comment.body, '@qwen')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Qwen Code Action
+        uses: QwenLM/qwen-code-action@v0
+        with:
+          openai_api_key: ${{ secrets.PROXYAPI_KEY }}
+          openai_base_url: https://proxyapi.ru
+          model: qwen/qwen3-coder
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
