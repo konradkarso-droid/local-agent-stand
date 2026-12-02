@@ -14,12 +14,12 @@ on:
         type: choice
         options:
           - qwen/qwen3-coder
-          - qwen/qwen3-235b-a22b
-          - qwen/qwen-max
+          - qwen/qwen3.8-max
+          - qwen/qwen3.6-plus
           - deepseek/deepseek-chat
           - deepseek/deepseek-reasoner
-          - claude-sonnet-4-5
-          - gpt-4o
+          - anthropic/claude-sonnet-4-5
+          - openai/gpt-4o
       custom_model:
         description: 'Или впишите любую модель вручную (необязательно)'
         required: false
@@ -49,12 +49,12 @@ jobs:
       - name: Run Qwen Code
         env:
           OPENAI_API_KEY: ${{ secrets.AGENT_TOKEN }}
-          OPENAI_BASE_URL: https://proxyapi.ru
+          OPENAI_BASE_URL: https://api.proxyapi.ru/v1
           OPENAI_MODEL: ${{ inputs.custom_model || inputs.model || 'qwen/qwen3-coder' }}
           TASK_PROMPT: ${{ inputs.task }}
         run: |
           git config user.name "Qwen Bot"
-          git config user.email "qwen-bot@://github.com"
+          git config user.email "qwen-bot@users.noreply.github.com"
           BRANCH="qwen/task-${{ github.run_number }}"
           git checkout -b "$BRANCH"
           qwen -p "$TASK_PROMPT" --auth-type openai --yolo
