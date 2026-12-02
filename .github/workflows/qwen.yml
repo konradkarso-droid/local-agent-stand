@@ -57,7 +57,7 @@ jobs:
           git config user.email "qwen-bot@://github.com"
           BRANCH="qwen/task-${{ github.run_number }}"
           git checkout -b "$BRANCH"
-          qwen -p "$TASK_PROMPT" --yolo
+          qwen -p "$TASK_PROMPT" --auth-type openai --yolo
           if [ -n "$(git status --porcelain)" ]; then
             git add -A
             git commit -m "feat: $TASK_PROMPT"
