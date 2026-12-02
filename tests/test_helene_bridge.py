@@ -8,6 +8,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from helene_bridge import MODEL_ID, make_handler, sandbox_command
+from journal import Journal
 from app import model_sandbox
 
 
@@ -22,7 +23,10 @@ class BridgeTest(unittest.TestCase):
                 "usage": {"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6},
             }).encode()
 
-        server = HTTPServer(("127.0.0.1", 0), make_handler("test-key", ask, 1))
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.journal = Journal(Path(directory.name) / "journal.sqlite3")
+        server = HTTPServer(("127.0.0.1", 0), make_handler("test-key", ask, 1, self.journal))
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(thread.join)
@@ -53,6 +57,11 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(chunks[1]["choices"][0]["finish_reason"], "stop")
         self.assertEqual(chunks[2]["usage"]["total_tokens"], 6)
         self.assertEqual(self.seen, [{"messages": self.payload["messages"], "max_tokens": 512}])
+
+    def test_journal_receipt_matches_answer(self):
+        result = json.loads(self.request("/chat/completions", self.payload))
+        self.assertEqual(self.journal.receipt(result["id"]), {"state": "done", "text": "Готово"})
+        self.assertIsNone(self.journal.receipt("chatcmpl-absent"))
 
     def test_failed_authorization_and_forced_tools_do_not_spend_budget(self):
         with self.assertRaises(HTTPError) as error:
