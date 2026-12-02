@@ -44,11 +44,11 @@ jobs:
           fetch-depth: 0
 
       - name: Run Qwen Code Action
-        uses: QwenLM/qwen-code-action@v0
+        uses: QwenLM/qwen-code-action@v1
         with:
           openai_api_key: ${{ secrets.PROXYAPI_KEY }}
           openai_base_url: https://proxyapi.ru
-          model: ${{ inputs.custom_model || inputs.model || 'qwen/qwen3-coder' }}
+          openai_model: ${{ inputs.custom_model || inputs.model || 'qwen/qwen3-coder' }}
           prompt: ${{ inputs.task }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
