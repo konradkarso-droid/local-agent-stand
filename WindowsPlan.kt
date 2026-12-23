@@ -513,6 +513,16 @@ private fun smokeTest() {
     panel.send.doClick()
     check("Заказ отменён" in panel.log.text)
     panel.reset.doClick()
+    for (line in listOf("Сделай калькулятор", "цена количество доставка", "0 0 0 = 0", "",
+            "0", "0", "Исправить 2", "11", "7 4 1 = 29", "")) {
+        panel.field.text = line
+        panel.field.postActionEvent()
+    }
+    check("Вернулся к вопросу" in panel.log.text && "План калькулятора" in panel.log.text)
+    panel.field.text = "Отмена"
+    panel.send.doClick()
+    check("Заказ отменён" in panel.log.text)
+    panel.reset.doClick()
     val canvas = java.awt.image.BufferedImage(790, 650, java.awt.image.BufferedImage.TYPE_INT_RGB)
     panel.setSize(790, 650)
     fun layout(c: Container) {

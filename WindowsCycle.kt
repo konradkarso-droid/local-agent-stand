@@ -99,6 +99,7 @@ internal fun checkOrderSteps() {
     val directory = java.nio.file.Files.createTempDirectory("check-orders-").toRealPath()
     try {
         val book = OrderJournal(directory.resolve("journal"))
+        checkCorrection(directory, book)
         val order = sampleCalculator(twoRows = true)
         val ticket = book.begin(order.kind, order.id)
         val steps = OrderSteps(order, ticket)
@@ -151,6 +152,73 @@ internal fun checkOrderSteps() {
             paths.sorted(Comparator.reverseOrder()).forEach { java.nio.file.Files.delete(it) }
         }
     }
+}
+
+private fun checkCorrection(directory: java.nio.file.Path, book: OrderJournal) {
+    val chat = CalculatorDialogue()
+    fun say(input: String): String {
+        val reply = checkNotNull(chat.receive(input))
+        check(reply.permit == null && reply.before == null)
+        return reply.text
+    }
+    fun begin() {
+        say("Сделай калькулятор")
+        say("ширина длина высота")
+        say("0 0 0 = 0")
+        check("2 3 5?" in say(""))
+        check("1 0 0?" in say("0"))
+    }
+    begin()
+    // Два оставшихся правила дают 1 и −1. Ноль невозможен для обоих.
+    check("№2" in say("0"))
+    check("1 0 0?" in say("Подтверждаю"))
+    check("1 0 0?" in say("Исправить 400"))
+    check("2 3 5 = 0" in say("Исправить 2"))
+    check("исключает" in say("999"))
+    check("1 0 0?" in say("Назад"))
+    check("контрольный" in say("1"))
+    say("Отмена")
+    check(!chat.active)
+
+    begin()
+    say("0")
+    check("№1" in say("Примеры"))
+    say("Исправь строку №1")
+    check("сохранил" in say("0 0 0 = 10"))
+    say("Назад")
+    say("Исправить 2")
+    check("контрольный" in say("30"))
+    check("уже были" in say("2 3 5 = 30"))
+    say("3 2 4 = 24")
+    check("Открытых примеров — 2" in say(""))
+    val created = checkNotNull(chat.receive("Подтверждаю")?.permit)
+    check(chat.receive("Подтверждаю") == null)
+    val ticket = book.begin(created.kind, created.id)
+    val flow = OrderSteps(created, ticket)
+    flow.start(created)
+    val product = flow.verify(created, "CALC1 0 30 24")
+    flow.complete(product)
+    val source = Original.read(Delivery.save(product, directory, ChainProcess(continuation = ticket)))
+    check(source.state.examples.map { it.expected } == listOf(0, 30))
+
+    chat.repair(source)
+    say("2 3 5 = 0")
+    check("1 0 0?" in say("Условие изменилось"))
+    say("0")
+    check("доступного" in say("Исправить 1"))
+    say("Исправить 2")
+    check("Ввести заново" in say("Подтверждаю"))
+    say("Ввести заново")
+    check("раньше было 30" in say("2 3 5 = 11"))
+    check("контрольный" in say("Условие изменилось"))
+    say("3 2 4 = 10")
+    check("Ремонт копии" in say(""))
+    val repair = checkNotNull(chat.receive("Подтверждаю"))
+    val permit = checkNotNull(repair.permit)
+    check(permit.id != created.id && permit.before?.id == permit.id)
+    check((permit.before?.order as Reproduce).failure.expected == 11)
+    check(permit.order.checked("CALC1 0 11 10").parent == source.revision)
+    source.unchanged()
 }
 
 internal fun checkWindowCycle() {

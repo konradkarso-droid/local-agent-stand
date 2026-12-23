@@ -1,5 +1,6 @@
 package com.uroboros.will.tasks
 
+import com.uroboros.will.forge.RepairBoards
 import org.json.JSONObject
 
 internal data class Example(val inputs: List<Int>, val expected: Int) {
@@ -43,9 +44,10 @@ internal class Formula private constructor(val id: String, private val root: Ter
 
     fun value(x: List<Int>) = root.value(x)
     fun format(names: List<String>) = root.format(names)
+    fun fits(row: Example) = root.fits(row.inputs, row.expected.toLong())
     fun agrees(row: Example): Boolean {
         val forward = value(row.inputs) == row.expected
-        check(forward == root.fits(row.inputs, row.expected.toLong())) { "board disagreement" }
+        check(forward == fits(row)) { "board disagreement" }
         return forward
     }
 
@@ -97,6 +99,45 @@ internal class Formula private constructor(val id: String, private val root: Ter
                 val sizes = matches.groupingBy { it.value(x) }.eachCount().values
                 Triple(x, sizes.max(), sizes.sumOf { it * it })
             }.minWith(compareBy({ it.second }, { it.third })).also { check(it.second < matches.size) }.first
+        }
+    }
+}
+
+/** Снимок после открытых примеров или одного принятого уточнения.
+ * На обеих досках Чеклист снимает вариант по номеру опровергшей строки.
+ * Ответы контроля сюда не поступают. Снимки живут только в этом диалоге. */
+internal class CalculatorBoards private constructor(
+    val rules: List<Formula>, val size: Int, val previous: CalculatorBoards?
+) {
+    val initialSize: Int = previous?.initialSize ?: size
+
+    fun answer(row: Example): CalculatorBoards =
+        review(rules, listOf(row), this)
+
+    fun before(index: Int): CalculatorBoards {
+        require(index in initialSize until size)
+        var snapshot = this
+        while (snapshot.size > index) snapshot = checkNotNull(snapshot.previous)
+        return snapshot
+    }
+
+    companion object {
+        fun start(n: Int, open: List<Example>): CalculatorBoards =
+            review(Formula.all(n), open, null)
+
+        private fun review(rules: List<Formula>, rows: List<Example>, prior: CalculatorBoards?): CalculatorBoards {
+            val offset = prior?.size ?: 0
+            fun refutations(match: (Formula, Example) -> Boolean) = rules.associate { rule ->
+                val failed = rows.indexOfFirst { !match(rule, it) }
+                rule.id to if (failed < 0) null else offset + failed + 1
+            }
+            val direct = refutations { rule, row -> rule.value(row.inputs) == row.expected }
+            val reverse = refutations(Formula::fits)
+            // Общий Чеклист принимает свидетельство любой стороны. Для числовой
+            // задачи дополнительно требуем совпадения обеих независимых проверок.
+            check(direct == reverse) { "board disagreement" }
+            val pending = RepairBoards.review(direct.keys.toList(), direct, reverse).pending.toSet()
+            return CalculatorBoards(rules.filter { it.id in pending }, offset + rows.size, prior)
         }
     }
 }
