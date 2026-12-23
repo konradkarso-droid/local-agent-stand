@@ -155,6 +155,9 @@ class PhonePilotTest(unittest.TestCase):
                               json.dumps(payload).encode(), {"Authorization": "Bearer key"})
             with urlopen(request, timeout=3) as reply:
                 chat = json.loads(reply.read())
+            with Journal(root / "journal.sqlite3").transaction() as db:
+                row = db.execute("SELECT origin FROM journal WHERE id=?", (chat["id"],)).fetchone()
+            self.assertEqual(row, ("helene",))
             context = ssl.create_default_context(cafile=root / "phone" / "cert.pem")
             context.check_hostname = False
             connection = http.client.HTTPSConnection("127.0.0.1", port, timeout=3, context=context)
