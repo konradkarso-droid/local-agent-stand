@@ -10,8 +10,15 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /** Only the parsed value object crosses the process boundary. */
-internal class ChainOrder(val chain: IntChain, val input: Int) {
-    fun wire(): String {
+internal sealed interface WindowOrder<out T> {
+    val component: String
+    fun wire(): String
+    fun checked(reply: String): T
+}
+
+internal class ChainOrder(val chain: IntChain, val input: Int) : WindowOrder<Int> {
+    override val component = "WindowsIntChain"
+    override fun wire(): String {
         val steps = chain.steps.joinToString(",") {
             val end = if (it.op == IntChain.Op.CLAMP) ",${it.high}" else ""
             "[\"${it.op.name}\",${it.n}$end]"
@@ -19,17 +26,25 @@ internal class ChainOrder(val chain: IntChain, val input: Int) {
         return "[\"INT1\",$input,[$steps]]"
     }
 
-    fun checked(reply: String): Int {
+    override fun checked(reply: String): Int {
         val expected = chain.apply(input)
         require(reply == "INT1 $expected")
         return expected
     }
 }
 
-private const val COMPONENT = "WindowsIntChain"
 private val PROCESS = ActionType.EXTERNAL_PROCESS
 
-internal class ConfirmedChain(val order: ChainOrder, private val grant: TaskAuthorization) {
+internal class ConfirmedOrder<out T> private constructor(val order: WindowOrder<T>, private val grant: TaskAuthorization) {
+    companion object {
+        fun <T> fromDialog(order: WindowOrder<T>): ConfirmedOrder<T> {
+            val session = UUID.randomUUID().toString() + "/" + order.wire()
+            val grant = TaskAuthorization.grantedByHuman(PROCESS, order.component, session, "local-window",
+                lifetimeMs = TimeUnit.MINUTES.toMillis(5))
+            return ConfirmedOrder(order, grant)
+        }
+    }
+
     private var used = false
 
     @Synchronized fun consume(): String {
@@ -38,16 +53,16 @@ internal class ConfirmedChain(val order: ChainOrder, private val grant: TaskAuth
         val payload = order.wire()
         val session = grant.taskSessionId
         check(session.endsWith("/$payload"))
-        val request = ActionRequest(PROCESS, COMPONENT, provenance = ActionProvenance.CODE,
+        val request = ActionRequest(PROCESS, order.component, provenance = ActionProvenance.CODE,
             crossesDeviceBoundary = true, isReversible = false, taskSessionId = session)
-        check(grant.covers(PROCESS, COMPONENT, session, System.currentTimeMillis()))
+        check(grant.covers(PROCESS, order.component, session, System.currentTimeMillis()))
         check(ActionGate.evaluate(request, authorization = grant).result == GateResult.ALLOW)
         return payload
     }
 }
 
 internal class ChainDialog(private val clock: () -> Long = System::nanoTime) {
-    data class Reply(val text: String, val confirmed: ConfirmedChain? = null)
+    data class Reply(val text: String, val confirmed: ConfirmedOrder<Int>? = null)
     private var draft: IntChain? = null
     private var pending: ChainOrder? = null
     private var created = 0L
@@ -69,10 +84,7 @@ internal class ChainDialog(private val clock: () -> Long = System::nanoTime) {
                 clock() - created >= TimeUnit.MINUTES.toNanos(5)) {
                 return Reply("План снят. Расчёт не запускал.")
             }
-            val session = UUID.randomUUID().toString() + "/" + order.wire()
-            val grant = TaskAuthorization.grantedByHuman(PROCESS, COMPONENT, session, "local-window",
-                lifetimeMs = TimeUnit.MINUTES.toMillis(5))
-            return Reply("Проверяю защиту и один расчёт…", ConfirmedChain(order, grant))
+            return Reply("Проверяю защиту и один расчёт…", ConfirmedOrder.fromDialog(order))
         }
         draft?.let { chain ->
             val number = text.toIntOrNull() ?: return Reply("Введи одно целое число от −2147483648 до 2147483647 или «Отмена».")
@@ -97,9 +109,22 @@ internal class ChainProcess {
     @Volatile private var running: Process? = null
     @Volatile private var cancelled = false
 
-    @Synchronized fun cancel() {
+    private var published = false
+
+    fun ensureActive() = check(!cancelled)
+
+    @Synchronized fun publish(write: () -> Unit) {
+        ensureActive()
+        check(!published)
+        write()
+        published = true
+    }
+
+    @Synchronized fun cancel(): Boolean {
+        if (published) return false
         cancelled = true
         running?.destroyForcibly()
+        return true
     }
 
     private fun verifiedImage(): Path {
@@ -127,7 +152,11 @@ internal class ChainProcess {
         return root
     }
 
-    fun execute(confirmed: ConfirmedChain): Int {
+    fun <T> execute(confirmed: ConfirmedOrder<T>, deadline: Long? = null): T {
+        fun remaining(): Long {
+            val perProcess = TimeUnit.SECONDS.toNanos(35)
+            return if (deadline == null) perProcess else minOf(perProcess, deadline - System.nanoTime())
+        }
         val root = try {
             verifiedImage()
         } catch (e: Exception) {
@@ -135,7 +164,7 @@ internal class ChainProcess {
         }
         val payload: String
         val proc = synchronized(this) {
-            check(!cancelled)
+            check(!cancelled && remaining() > 0)
             payload = confirmed.consume()
             ProcessBuilder(root.resolve("runtime/python.exe").toString(), "-I", "-B", "-S",
                 root.resolve("portable/broker.py").toString(), "--run")
@@ -144,9 +173,9 @@ internal class ChainProcess {
         }
         try {
             proc.outputStream.use { it.write(payload.toByteArray(Charsets.US_ASCII)) }
-            check(proc.waitFor(35, TimeUnit.SECONDS) && proc.exitValue() == 0 && !cancelled)
-            val bytes = proc.inputStream.use { it.readNBytes(65) }
-            require(bytes.size in 1..64)
+            check(proc.waitFor(remaining(), TimeUnit.NANOSECONDS) && proc.exitValue() == 0 && !cancelled)
+            val bytes = proc.inputStream.use { it.readNBytes(257) }
+            require(bytes.size in 1..256)
             return confirmed.order.checked(bytes.toString(Charsets.US_ASCII).removeSuffix("\n").removeSuffix("\r"))
         } finally {
             if (proc.isAlive) proc.destroyForcibly()

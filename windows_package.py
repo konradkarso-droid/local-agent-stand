@@ -7,6 +7,7 @@ import tempfile
 import sys
 import zipfile
 
+import windows_product
 import core_setup
 import forge_setup as forge
 import start
@@ -15,8 +16,19 @@ MAIN = "com.uroboros.will.tasks.WindowsPlanKt"
 MODULES = "java.desktop,java.logging,java.management,java.naming,java.sql,jdk.charsets,jdk.unsupported"
 
 
-BOUNDARY = "568d9c8ec55f17b2add72452e5a9cef63636b30a"
-BOUNDARY_FILES = "eae5f35251151f983eec9a2a65a0ca8ef4a4634636843aacd1c5fc25955a1f65"
+BOUNDARY = "68afb0d55dcbc9a1c2129366d0b696cff7f656e4"
+BOUNDARY_FILES = "d46c8ba7a254ccbc9f57afa616abd5b169a2a6d9d1a3d928a99ab886ccb0f78a"
+
+
+def catalogue(root, jar):
+    # The Linux setup and this package use exactly the same verified Forge sources.
+    stage = root / "rules"
+    stage.mkdir()
+    src = stage / "source"
+    forge.checkout(src, forge.REVISION, forge.SELECTED)
+    forge.verify_sources(src)
+    subprocess.run([sys.executable, "-I", "-B", "-S", start.ROOT / "windows_catalogue.py", src, jar],
+                   check=True, timeout=60)
 
 
 def sandbox(root, jar):
@@ -50,12 +62,17 @@ def build():
         out = root / "build"
         out.mkdir()
         core_setup.get_json(out / "json.jar")
-        core_setup.assemble(src, out, env, planner=True)
+        catalogue(root, root / "rules.jar")
+        product = windows_product.compile_product(root, kotlin, env)
+        core_setup.assemble(src, out, env, planner=True, product=product)
         jars = root / "lib"
         jars.mkdir()
         for jar in (out / "alexander.jar", out / "json.jar", kotlin / "lib/kotlin-stdlib.jar",
                     kotlin / "lib/kotlinx-coroutines-core-jvm.jar"):
             shutil.copyfile(jar, jars / jar.name)
+        shutil.copyfile(root / "rules.jar", jars / "rules.jar")
+        shutil.copyfile(product, jars / "product.jar")
+        windows_product.bundle(root, jars / "alexander.jar", kotlin, env)
         isolated = sandbox(root, jars / "alexander.jar") if os.name == "nt" else None
         subprocess.run(["jpackage", "--type", "app-image", "--name", "Alexander",
                         "--app-version", "1.0.0", "--input", jars, "--dest", root / "image",
@@ -90,6 +107,16 @@ def build():
             finally:
                 worker.write_bytes(original)
             subprocess.run(probe, cwd=package, check=True, timeout=70)
+            proof = root / "proof"
+            proof.mkdir()
+            subprocess.run([exe, "--check-calculator", proof], cwd=package, check=True, timeout=70)
+            (product_dir,) = proof.glob("Calculator-*")
+            if not (product_dir / "sources.zip").is_file() or not (product_dir / "receipt.json").is_file():
+                raise RuntimeError("Выдача неполна")
+            # Move outside the stand, including spaces, and check the emitted GUI itself.
+            moved = root / "Moved calculator"
+            product_dir.rename(moved)
+            subprocess.run([moved / "Calculator.exe", "--check"], cwd=moved, check=True, timeout=60)
         target = start.STATE / "Alexander"
         package.rename(target)
     return target

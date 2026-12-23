@@ -32,7 +32,7 @@ def get_json(path):
     raise RuntimeError("Не удалось получить проверенную библиотеку org.json.")
 
 
-def assemble(src, out, env, *, planner=False):
+def assemble(src, out, env, *, planner=False, product=None):
     root = src / SRC
     tools = src / "tools/brain-jvm"
     files = [root / name for name in (tools / "must-compile.txt").read_text(encoding="utf-8").splitlines()
@@ -49,6 +49,7 @@ def assemble(src, out, env, *, planner=False):
                    cwd=src, env=env, check=True, timeout=90)
     command = ["kotlinc", "-J-Xmx3g", "-nowarn", "-cp", cp, "-d", classes, *files]
     if planner:
+        cp += os.pathsep + str(product)
         # Windows ограничивает длину командной строки. Файл аргументов
         # читает сам JDK. В него попадают только закреплённые пути из Git.
         args = out / "sources.args"
@@ -57,7 +58,10 @@ def assemble(src, out, env, *, planner=False):
         home = env["KOTLIN_HOME"]
         command = ["java", "-Xmx3g", "-Dfile.encoding=UTF-8", "-cp", str(Path(home) / "lib/*"),
                    "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", home, "-nowarn",
-                   "-cp", cp, "-d", classes, "@" + str(args), start.ROOT / entry, start.ROOT / "WindowsChain.kt"]
+                   "-cp", cp, "-d", classes, "@" + str(args), start.ROOT / entry,
+                   start.ROOT / "DesktopAlexander.kt", start.ROOT / "WindowsChain.kt",
+                   start.ROOT / "WindowsRules.kt", start.ROOT / "WindowsCalculator.kt",
+                   start.ROOT / "WindowsDelivery.kt", start.ROOT / "WindowsRepair.kt"]
     subprocess.run(command, cwd=src, env=env, check=True, timeout=600)
     subprocess.run(["jar", "--create", "--file", out / "alexander.jar", "-C", classes, "."],
                    cwd=src, env=env, check=True, timeout=90)

@@ -1,0 +1,121 @@
+package com.uroboros.will.tasks
+
+import com.uroboros.memory.*
+import org.json.JSONObject
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption.CREATE_NEW
+import java.security.MessageDigest
+import java.util.HexFormat
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/** No input archive is ever unpacked. Only the private app image built by windows_product.py. */
+internal object Delivery {
+    fun revision(files: Map<String, String>): String {
+        val hash = MessageDigest.getInstance("SHA-256")
+        for ((path, text) in files.toSortedMap()) {
+            hash.update(path.toByteArray())
+            hash.update(0)
+            hash.update(text.toByteArray())
+            hash.update(0)
+        }
+        return HexFormat.of().formatHex(hash.digest())
+    }
+
+    fun files(verified: VerifiedCalculation, key: String): Map<String, String> {
+        val f = verified.formula
+        val files = f.files().toMutableMap()
+        files["examples.txt"] = verified.examples.joinToString("\n") { it.line() } + "\n"
+        files["calculation.txt"] = (listOf(f.id) + verified.labels).joinToString("\n") + "\n"
+        val revision = revision(files)
+        val receipt = JSONObject().put("id", key).put("version", 1)
+            .put("status", "passed").put("revision", revision)
+            .put("open", verified.examples.size).put("control", verified.controlCount)
+            .put("checked", "compiled-kotlin+isolated-calc1")
+        verified.parent?.let { receipt.put("parent", it) }
+        files["receipt.json"] = receipt.toString(2)
+        files["OfflineCalculator.kt"] = checkNotNull(javaClass.getResourceAsStream("/OfflineCalculator.kt"))
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val params = verified.labels.indices.joinToString(", ") { "x[$it]" }
+        files["CompiledRule.kt"] = "package com.uroboros.calculator\n\n" +
+            files.getValue("kotlin/Parts.kt") + files.getValue("kotlin/Calculation.kt") +
+            "fun calculate(id: String, x: List<Int>): Int {\n" +
+            "    require(id == \"${f.id}\")\n    return calculate($params)\n}\n"
+        files["README.txt"] = """
+            Калькулятор · $key
+            ${f.format(verified.labels)}
+            По порядку: ${verified.labels.joinToString(", ")}
+            Целые входы от −100 до 100. Контрольные ответы в архив не входят.
+            Проверены скомпилированный расчёт Kotlin и формула в Песочнице.
+            Консольные исходники запускаются отдельно. Python-исходник при заказе не исполнялся.
+            python python/main.py ${verified.examples.first().inputs.joinToString(" ")}
+            kotlinc kotlin/Main.kt kotlin/Parts.kt kotlin/Calculation.kt -include-runtime -d calc.jar
+            java -jar calc.jar ${verified.examples.first().inputs.joinToString(" ")}
+            Для окна оставьте calculation.txt рядом с window.jar.
+            kotlinc OfflineCalculator.kt CompiledRule.kt -include-runtime -d window.jar
+            java -jar window.jar
+        """.trimIndent()
+        return files
+    }
+
+    private fun sourceArchive(folder: Path, verified: VerifiedCalculation, key: String) {
+        val files = files(verified, key)
+        ZipOutputStream(Files.newOutputStream(folder.resolve("sources.zip"), CREATE_NEW)).use { zip ->
+            for ((path, text) in files) {
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(text.toByteArray())
+                zip.closeEntry()
+            }
+        }
+        Files.writeString(folder.resolve("receipt.json"), files.getValue("receipt.json"), CREATE_NEW)
+        val app = if (Files.isDirectory(folder.resolve("app"))) "app" else "lib/app"
+        Files.writeString(folder.resolve(app).resolve("calculation.txt"), files.getValue("calculation.txt"), CREATE_NEW)
+    }
+
+    fun save(verified: VerifiedCalculation, selected: Path, worker: ChainProcess, original: Original? = null): Path {
+        val parent = selected.toAbsolutePath().normalize()
+        require(Files.isDirectory(parent) && parent.toRealPath() == parent && !Files.isSymbolicLink(parent))
+        require(verified.parent == original?.revision)
+        if (original != null) require(!parent.startsWith(original.folder))
+        val key = UUID.randomUUID().toString()
+        val target = parent.resolve("Calculator-" + key.take(8))
+        val request = ActionRequest(ActionType.FILE_WRITE, "WindowsCalculator",
+            provenance = ActionProvenance.CODE, crossesDeviceBoundary = false, isReversible = true,
+            taskSessionId = key)
+        fun checkWrite() {
+            worker.ensureActive()
+            original?.unchanged()
+            check(ActionGate.evaluate(request).result == GateResult.ALLOW)
+        }
+        checkWrite()
+        val stage = Files.createTempDirectory(parent, ".alexander-")
+        try {
+            ZipInputStream(checkNotNull(javaClass.getResourceAsStream("/product.zip")).buffered()).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    worker.ensureActive()
+                    val dest = stage.resolve(entry.name).normalize()
+                    require(dest.startsWith(stage) && dest != stage && !entry.isDirectory)
+                    Files.createDirectories(dest.parent)
+                    Files.newOutputStream(dest, CREATE_NEW).use { output -> zip.copyTo(output) }
+                }
+            }
+            sourceArchive(stage, verified, key)
+            if (System.getProperty("os.name").startsWith("Windows"))
+                require(Files.isRegularFile(stage.resolve("Calculator.exe")))
+            worker.publish {
+                checkWrite()
+                Files.move(stage, target)
+            }
+            return target
+        } finally {
+            if (Files.isDirectory(stage, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                Files.walk(stage).use { stream ->
+                    stream.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+                }
+        }
+    }
+}

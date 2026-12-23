@@ -63,6 +63,10 @@ private class Window : JPanel(BorderLayout(0, 16)) {
     private val status = JLabel()
     private val planning = Planning()
     private val chain = ChainDialog()
+    private val calculator = CalculatorDialogue()
+    private val save = JButton("Сохранить программу…").apply { isVisible = false }
+    private var ready: VerifiedCalculation? = null
+    private var original: Original? = null
     private var active: ChainProcess? = null
 
     init {
@@ -72,7 +76,28 @@ private class Window : JPanel(BorderLayout(0, 16)) {
         val top = JPanel(BorderLayout(20, 0)).apply { isOpaque = false }
         top.add(JLabel("Александр").apply { font = font(26, true); foreground = ink }, BorderLayout.WEST)
         top.add(JLabel("КУЗНИЦА").apply { font = font(13, true); foreground = teal })
-        top.add(reset, BorderLayout.EAST)
+        top.add(JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply {
+            isOpaque = false
+            add(save)
+            add(reset)
+        }, BorderLayout.EAST)
+        save.addActionListener {
+            val result = ready ?: return@addActionListener
+            val chooser = JFileChooser().apply {
+                fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                dialogTitle = "Где создать новую папку с программой?"
+            }
+            if (chooser.showDialog(this, "Создать здесь") == JFileChooser.APPROVE_OPTION) {
+                val path = chooser.selectedFile.toPath()
+                work("Готовлю папку программы", { Delivery.save(result, path, it, original) }) { directory ->
+                    ready = null
+                    original = null
+                    save.isVisible = false
+                    "Калькулятор готов. Открой Calculator.exe в папке $directory. " +
+                        "Рядом находятся исходники в sources.zip и квитанция receipt.json."
+                }
+            }
+        }
         add(top, BorderLayout.NORTH)
         log.isEditable = false
         log.background = Color.WHITE
@@ -121,45 +146,58 @@ private class Window : JPanel(BorderLayout(0, 16)) {
         log.caretPosition = offset
     }
 
-    fun cancel() {
-        active?.cancel()
+    fun cancel(): Boolean {
+        if (active?.cancel() == false) return false
         active = null
         chain.clear()
+        calculator.clear()
+        ready = null
+        original = null
+        save.isVisible = false
         planning.clear()
+        return true
     }
 
     private fun startOver() {
-        cancel()
+        if (!cancel()) return
         reset.text = "Новая задача"
         send.isEnabled = true
         field.isEnabled = true
         log.text = ""
         field.text = ""
         status.text = "Опиши задачу"
-        write("Александр", "Помогу составить план приложения или проверить короткий расчёт.\n\n" +
+        write("Александр", "Могу собрать калькулятор, обсудить проект или проверить расчёт.\n\n" +
+            "«Сделай мне калькулятор стоимости заказа»\n" +
+            "«Исправь калькулятор»\n" +
             "«Создай приложение для заметок на компьютере»\n" +
             "«Умножь число на три, затем прибавь пять»\n\n" +
             "Перед расчётом покажу план и спрошу разрешение.")
         field.requestFocusInWindow()
     }
 
-    private fun calculate(order: ConfirmedChain) {
+    private fun <T> work(title: String, run: (ChainProcess) -> T, success: (T) -> String) {
         val worker = ChainProcess()
         active = worker
         field.isEnabled = false
         send.isEnabled = false
         reset.text = "Остановить"
-        status.text = "Песочница проверяет расчёт"
-        object : SwingWorker<Int, Unit>() {
-            override fun doInBackground() = worker.execute(order)
+        save.isEnabled = false
+        status.text = title
+        object : SwingWorker<T, Unit>() {
+            override fun doInBackground() = run(worker)
             override fun done() {
                 if (active !== worker) return
                 active = null
                 val message = try {
-                    val result = get()
-                    "Получилось $result. Моя проверка и Песочница дали одинаковый ответ."
+                    success(get())
                 } catch (e: java.util.concurrent.ExecutionException) {
-                    if (e.cause is ImageMismatch)
+                    if (e.cause is ControlMismatch)
+                        "Контроль не сошёлся. Программу не выдал. Проверь условие или начни новый заказ."
+                    else if (title == "Сверяю квитанцию и исходники")
+                        "Не смог подтвердить версию. Укажи целую папку Calculator-… с исходниками и квитанцией."
+                    else if (ready != null)
+                        "Не удалось сохранить папку. Выбери другое место. Повторять расчёт не нужно."
+                    else if (e.cause is ImageMismatch)
                         "Файлы Песочницы не прошли сверку. Расчёт не запускал. Распакуй проверенную сборку в новую папку."
                     else "Не удалось подтвердить защиту или результат. Расчёт остановлен. Повтора не будет."
                 } catch (e: InterruptedException) {
@@ -167,25 +205,65 @@ private class Window : JPanel(BorderLayout(0, 16)) {
                     "Расчёт прерван."
                 }
                 write("Александр", message)
-                status.text = "Опиши задачу"
+                save.isEnabled = true
+                status.text = when {
+                    ready != null -> "Выбери папку или начни новую задачу"
+                    calculator.active -> "Введи пример или напиши «Отмена»"
+                    else -> "Опиши задачу"
+                }
                 reset.text = "Новая задача"
-                field.isEnabled = true
-                send.isEnabled = true
+                field.isEnabled = ready == null
+                send.isEnabled = ready == null
                 field.requestFocusInWindow()
             }
         }.execute()
     }
 
     private fun submit() {
-        if (active != null) return
+        if (active != null || ready != null) return
         val text = field.text.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty() && !calculator.awaitingRows) return
         field.text = ""
-        write("Вы", text.take(1600))
+        if (text.isNotEmpty()) write("Вы", text.take(1600))
+        if (!planning.waiting && !chain.active && !calculator.active && direction(text) == "review") {
+            val chooser = JFileChooser().apply {
+                fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                dialogTitle = "Укажи папку выданного калькулятора"
+            }
+            if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+                write("Александр", "Проверка отменена.")
+                return
+            }
+            val path = chooser.selectedFile.toPath()
+            work("Сверяю квитанцию и исходники", { Original.read(path) }) { snapshot ->
+                calculator.repair(snapshot).text
+            }
+            return
+        }
+        val build = if (planning.waiting || chain.active) null else calculator.receive(text)
+        if (build != null) {
+            write("Александр", build.text)
+            status.text = if (calculator.active) "Продолжи или напиши «Отмена»" else "Опиши задачу"
+            if (build.permit != null) {
+                val series = build.run()
+                work("Проверяю калькулятор", { series.execute(it) }) { result ->
+                    original = build.original
+                    ready = result
+                    save.isVisible = true
+                    "Совпали все примеры. Открытых — ${result.examples.size}, контрольных — ${result.controlCount}. " +
+                        "Нажми «Сохранить программу…» и выбери, где создать папку с калькулятором."
+                }
+            }
+            field.requestFocusInWindow()
+            return
+        }
         val next = if (planning.waiting) null else chain.receive(text)
         write("Александр", next?.text ?: planning.turn(text))
         next?.confirmed?.let {
-            calculate(it)
+            val permit = it
+            work("Песочница проверяет расчёт", { it.execute(permit) }) { result ->
+                "Получилось $result. Моя проверка и Песочница дали одинаковый ответ."
+            }
             return
         }
         status.text = if (planning.waiting || chain.active) "Уточни условие или напиши «Отмена»" else "Опиши задачу"
@@ -194,6 +272,7 @@ private class Window : JPanel(BorderLayout(0, 16)) {
 }
 
 private fun smokeTest() {
+    checkCalculator()
     var now = 0L
     val trial = ChainDialog { now }
     trial.receive("Удвой число")
@@ -232,6 +311,15 @@ private fun smokeTest() {
     panel.field.text = "Отмена"
     panel.send.doClick()
     check("Расчёт отменён" in panel.log.text)
+    panel.reset.doClick()
+    for (line in listOf("Сделай калькулятор", "цена количество доставка", "12 3 5 = 41", "6 2 8 = 20", "", "7 4 1 = 29", "")) {
+        panel.field.text = line
+        panel.field.postActionEvent()
+    }
+    check("План калькулятора" in panel.log.text)
+    panel.field.text = "Отмена"
+    panel.send.doClick()
+    check("Заказ отменён" in panel.log.text)
     panel.reset.doClick()
     val canvas = java.awt.image.BufferedImage(790, 650, java.awt.image.BufferedImage.TYPE_INT_RGB)
     panel.setSize(790, 650)
@@ -274,13 +362,25 @@ fun main(args: Array<String>) {
         }
         return
     }
+    if (args.size == 2 && args[0] == "--check-calculator") {
+        try {
+            val worker = ChainProcess()
+            val result = worker.execute(sampleCalculator(twoRows = true))
+            val parent = java.nio.file.Path.of(args[1])
+            val folder = Delivery.save(result, parent, worker)
+            checkRepair(folder, parent)
+        } catch (e: Exception) {
+            kotlin.system.exitProcess(4)
+        }
+        return
+    }
     require(args.isEmpty())
     SwingUtilities.invokeLater {
         val window = JFrame("Александр · Кузница")
         val content = Window()
         window.defaultCloseOperation = JFrame.EXIT_ON_CLOSE
         window.addWindowListener(object : WindowAdapter() {
-            override fun windowClosing(event: WindowEvent) = content.cancel()
+            override fun windowClosing(event: WindowEvent) { content.cancel() }
         })
         window.contentPane = content
         window.minimumSize = Dimension(680, 460)
