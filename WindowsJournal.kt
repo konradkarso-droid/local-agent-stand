@@ -114,9 +114,10 @@ internal class OrderJournal(private val directory: Path) {
                 "REPRODUCED" -> !legacy && kind == Kind.REPAIR && event == "RUN" && probes == 1
                 "DONE" -> event == "RUN" && !kind.delivery
                 "VERIFIED" -> event == "RUN" && kind.delivery && probes == kind.probes
-                "SAVING" -> event == "VERIFIED"
+                "HELD" -> !legacy && kind == Kind.REPAIR && event in setOf("VERIFIED", "SAVING")
+                "SAVING" -> event == "VERIFIED" || event == "HELD"
                 "PUBLISHED" -> event == "SAVING"
-                "STOP", "CANCEL" -> event in setOf("BEGIN", "RUN", "REPRODUCED", "VERIFIED")
+                "STOP", "CANCEL" -> event in setOf("BEGIN", "RUN", "REPRODUCED", "VERIFIED", "HELD")
                 else -> false
             })
             return Stage(step, probes + if (step == "RUN") 1 else 0, reproduced || step == "REPRODUCED")
@@ -129,19 +130,36 @@ internal class OrderJournal(private val directory: Path) {
         private var prefix = ByteArray(0)
         private var calculation: VerifiedCalculation? = null
 
-        @Synchronized fun verified(result: VerifiedCalculation) {
-            check(kind.delivery && (kind == Kind.REPAIR) == (result.parent != null))
+        private var source: Original? = null
+
+        @Synchronized fun verified(result: VerifiedCalculation, original: Original?) {
+            check(kind.delivery && (kind == Kind.REPAIR) == (original != null))
+            check(result.parent == original?.revision)
             append("VERIFIED")
             calculation = result
+            source = original
         }
 
         // Из чтения файла после перезапуска нельзя получить право на выдачу.
-        @Synchronized fun requireDelivery(result: VerifiedCalculation) {
-            check(stage.event == "VERIFIED" && result === calculation)
+        @Synchronized fun requireDelivery(result: VerifiedCalculation, original: Original? = null) {
+            check(stage.event in setOf("VERIFIED", "HELD") && result === calculation && original === source)
+            checkSource()
+        }
+
+        // Вызывается до подготовки каталога и ещё раз перед переносом.
+        // Только здесь точно известно, что перенос ещё не начат.
+        @Synchronized fun checkSource() {
+            val original = source ?: return
+            try {
+                original.unchanged()
+            } catch (e: Exception) {
+                if (stage.event != "HELD") append("HELD")
+                throw OriginalMismatch(e)
+            }
         }
 
         @Synchronized internal fun cancelIfPending() {
-            if (stage.event in setOf("BEGIN", "RUN", "REPRODUCED", "VERIFIED")) append("CANCEL")
+            if (stage.event in setOf("BEGIN", "RUN", "REPRODUCED", "VERIFIED", "HELD")) append("CANCEL")
         }
 
         @Synchronized internal fun append(
@@ -175,7 +193,10 @@ internal class OrderJournal(private val directory: Path) {
             }
             prefix += bytes
             stage = next
-            if (stage.event != "VERIFIED") calculation = null
+            if (stage.event !in setOf("VERIFIED", "HELD", "SAVING")) {
+                calculation = null
+                source = null
+            }
         }
     }
 
@@ -203,7 +224,9 @@ internal class OrderJournal(private val directory: Path) {
         if (bytes.size !in 1..65536 || bytes.last() != 10.toByte()) return Reading("$id\n$unknown")
         return try {
             val lines = bytes.decodeToString(throwOnInvalidSequence = true).dropLast(1).lines()
-            require(lines.size in 1..7)
+            // Повторная сверка после восстановления может добавить этапы.
+            // Размер по-прежнему ограничен 64 КиБ, порядок проверяет Stage.
+            require(lines.isNotEmpty())
             val rows = lines.map { JSONObject(it) }
             val legacy = !rows.first().has("version")
             var cause: StopCause? = null
@@ -236,6 +259,8 @@ internal class OrderJournal(private val directory: Path) {
                         (tokens?.let { " Получено токенов — $it." } ?: "") +
                         " Проба не оценивает диалог или суд."
                 } else "Расчёт проверен."
+                "HELD" -> "Копия проверена. Оригинал не удалось сверить. Выдачи не было. " +
+                    "Продолжить можно только в окне с проверенной копией."
                 "VERIFIED" -> "Проверка пройдена. Запись программы не подтверждена. По одной квитанции сохранить её нельзя."
                 "STOP" -> {
                     val stop = when (kind) {
@@ -329,6 +354,12 @@ internal fun checkJournal() {
             chain.receive("7")
             return checkNotNull(chain.receive("Подтверждаю")?.confirmed)
         }
+        val held = book.begin(OrderJournal.Kind.REPAIR)
+        check(runCatching { held.append("HELD") }.isFailure)
+        listOf("RUN", "REPRODUCED", "RUN", "VERIFIED", "HELD").forEach { held.append(it) }
+        held.cancelIfPending()
+        check("отменён" in book.describe(held.id))
+        check(runCatching { held.append("SAVING", directory) }.isFailure)
         val invalid = book.begin(OrderJournal.Kind.CHAIN)
         check(runCatching { invalid.append("REPRODUCED") }.isFailure)
         check(runCatching { invalid.append("STOP", cause = OrderJournal.StopCause.CONTROL) }.isFailure)

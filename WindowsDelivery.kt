@@ -80,7 +80,8 @@ internal object Delivery {
         require(verified.parent == original?.revision)
         if (original != null) require(!parent.startsWith(original.folder))
         val ticket = checkNotNull(worker.ticket)
-        ticket.requireDelivery(verified)
+        worker.ensureActive()
+        ticket.requireDelivery(verified, original)
         val key = ticket.id
         val target = parent.resolve("Calculator-" + key.take(8))
         val request = ActionRequest(ActionType.FILE_WRITE, "WindowsCalculator",
@@ -88,7 +89,6 @@ internal object Delivery {
             taskSessionId = key)
         fun checkWrite() {
             worker.ensureActive()
-            original?.unchanged()
             check(ActionGate.evaluate(request).result == GateResult.ALLOW)
         }
         checkWrite()

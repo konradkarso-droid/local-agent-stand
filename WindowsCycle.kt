@@ -86,7 +86,7 @@ internal class OrderSteps(private val approved: ConfirmedOrder<*>, private val t
         result = null
         if (ticket.kind.delivery) {
             check(checked is VerifiedCalculation && checked === value)
-            ticket.verified(checked)
+            ticket.verified(checked, (approved.before?.order as? Reproduce)?.original)
         } else {
             check(checked is Int && checked == value)
             ticket.append("DONE", tokens = checked.takeIf { ticket.kind == OrderJournal.Kind.FALCON })
@@ -134,9 +134,41 @@ internal fun checkOrderSteps() {
         sequence.start(repair)
         val corrected = sequence.verify(repair, "CALC1 39 22 21")
         sequence.complete(corrected)
+        val file = original.folder.resolve("receipt.json")
+        val backup = java.nio.file.Files.readAllBytes(file)
+        val destination = directory.resolve("Calculator-" + repair.id.take(8))
+        val holder = ChainProcess(continuation = repairTicket)
+        try {
+            java.nio.file.Files.writeString(file, "{}")
+            repeat(2) {
+                val stale = runCatching { Delivery.save(corrected, directory, holder, original) }
+                check(stale.exceptionOrNull() is OriginalMismatch && !holder.saving)
+                check(java.nio.file.Files.notExists(destination))
+            }
+            check("Выдачи не было" in book.describe(repair.id))
+            check(runCatching { repairTicket.append("RUN") }.isFailure)
+            check(runCatching { repairTicket.requireDelivery(corrected.copy(), original) }.isFailure)
+        } finally {
+            java.nio.file.Files.write(file, backup)
+        }
+        check(runCatching { repairTicket.requireDelivery(corrected, Original.read(original.folder)) }.isFailure)
+        repairTicket.requireDelivery(corrected, original)
+
+        // Оригинал изменился уже после подготовки файлов, до самого переноса.
+        var moved = false
+        try {
+            java.nio.file.Files.delete(file)
+            val changed = runCatching { holder.publish(destination) { moved = true } }
+            check(changed.exceptionOrNull() is OriginalMismatch && !moved && !holder.saving)
+        } finally {
+            java.nio.file.Files.write(file, backup)
+        }
+        check("Выдачи не было" in book.describe(repair.id))
         val folder = Delivery.save(corrected, directory, ChainProcess(continuation = repairTicket), original)
         check(Original.read(folder).state.parent == original.revision)
         check("Допущено проб — 2" in book.describe(repair.id))
+        check("Программа выдана" in book.describe(repair.id))
+        check(runCatching { repairTicket.requireDelivery(corrected, original) }.isFailure)
         original.unchanged()
 
         val failed = repairSample(original)
