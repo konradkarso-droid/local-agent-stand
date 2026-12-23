@@ -6,12 +6,19 @@ import java.util.concurrent.TimeUnit
 internal class ControlMismatch : Exception()
 
 internal class CalculatorOrder(
-    val labels: List<String>, val formula: Formula, val examples: List<Example>,
-    private val controls: List<Example>, private val parent: String? = null
+    labels: List<String>, val formula: Formula, examples: List<Example>,
+    controls: List<Example>, val parent: String? = null
 ) : WindowOrder<VerifiedCalculation> {
+    // Снимок согласованного плана нельзя менять между проверкой и сохранением.
+    private fun snapshot(items: List<Example>) = java.util.List.copyOf(
+        items.map { it.copy(inputs = java.util.List.copyOf(it.inputs)) }
+    )
+    val labels: List<String> = java.util.List.copyOf(labels)
+    val examples: List<Example> = snapshot(examples)
+    private val controls: List<Example> = snapshot(controls)
     override val component = "WindowsCalculator"
     val count get() = controls.size
-    private val rows = examples + controls
+    private val rows = this.examples + this.controls
 
     init {
         require(labels.size in 3..4 && labels.distinct().size == labels.size)
@@ -149,7 +156,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             clear()
             return Reply(if (before == null) "Проверяю формулу и контроль в Песочнице…"
                 else "Проверяю исходное расхождение и новую версию в Песочнице…",
-                ConfirmedOrder.fromDialog(order), before, original)
+                ConfirmedOrder.fromDialog(order, before), before, original)
         }
         if (phase == Phase.QUESTION) {
             val expected = text.toIntOrNull() ?: return Reply("Нужен целый ответ для ${question.joinToString(" ")} или «Отмена».")
@@ -225,7 +232,17 @@ internal fun checkCalculator() {
     check(runCatching { sample.order.checked("CALC1 39 19 25") }.isFailure)
     check(runCatching { sample.order.checked("CALC1 39 19 25 85") }.isFailure)
     val expected = "CALC1 39 19 25 84"
-    check(sample.order.checked(expected).controlCount == 1)
+    val verified = sample.order.checked(expected)
+    check(verified.controlCount == 1)
+    val names = verified.labels.toMutableList()
+    val first = verified.examples.first().inputs.toMutableList()
+    val open = verified.examples.mapIndexed { i, row -> if (i == 0) row.copy(inputs = first) else row }
+    val controls = mutableListOf(Example(listOf(17, 5, 3, 4), 84))
+    val fixed = CalculatorOrder(names, verified.formula, open, controls)
+    first.clear()
+    names.clear()
+    controls.clear()
+    check(fixed.checked(expected) == verified && fixed.wire() == sample.order.wire())
     val wrong = sampleCalculator(85)
     check(wrong.order.wire() == sample.order.wire())
     check(runCatching { wrong.order.checked(expected) }.exceptionOrNull() is ControlMismatch)

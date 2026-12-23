@@ -7,7 +7,6 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.security.MessageDigest
 import java.util.HexFormat
-import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -80,7 +79,9 @@ internal object Delivery {
         require(Files.isDirectory(parent) && parent.toRealPath() == parent && !Files.isSymbolicLink(parent))
         require(verified.parent == original?.revision)
         if (original != null) require(!parent.startsWith(original.folder))
-        val key = worker.ticket?.id ?: UUID.randomUUID().toString()
+        val ticket = checkNotNull(worker.ticket)
+        ticket.requireDelivery(verified)
+        val key = ticket.id
         val target = parent.resolve("Calculator-" + key.take(8))
         val request = ActionRequest(ActionType.FILE_WRITE, "WindowsCalculator",
             provenance = ActionProvenance.CODE, crossesDeviceBoundary = false, isReversible = true,

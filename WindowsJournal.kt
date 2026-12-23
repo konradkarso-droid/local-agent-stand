@@ -55,8 +55,7 @@ internal class OrderJournal(private val directory: Path) {
         check(ActionGate.evaluate(request).result == GateResult.ALLOW)
     }
 
-    fun begin(kind: Kind): Ticket {
-        val id = UUID.randomUUID().toString()
+    fun begin(kind: Kind, id: String = UUID.randomUUID().toString()): Ticket {
         allow(id)
         var existing = directory.toAbsolutePath().normalize()
         while (Files.notExists(existing, NOFOLLOW_LINKS)) existing = checkNotNull(existing.parent)
@@ -85,7 +84,20 @@ internal class OrderJournal(private val directory: Path) {
     inner class Ticket internal constructor(val id: String, val kind: Kind) {
         private var stage = Stage()
         private val start = System.nanoTime()
-        private var size = 0L
+        private var prefix = ByteArray(0)
+        private var calculation: VerifiedCalculation? = null
+
+        @Synchronized fun verified(result: VerifiedCalculation) {
+            check(kind.delivery && (kind == Kind.REPAIR) == (result.parent != null))
+            append("VERIFIED")
+            calculation = result
+        }
+
+        // Из чтения файла после перезапуска нельзя получить право на выдачу.
+        @Synchronized fun requireDelivery(result: VerifiedCalculation) {
+            check(stage.event == "VERIFIED" && result === calculation)
+        }
+
         @Synchronized internal fun cancelIfPending() {
             if (stage.event in setOf("BEGIN", "RUN", "VERIFIED")) append("CANCEL")
         }
@@ -98,16 +110,23 @@ internal class OrderJournal(private val directory: Path) {
                 .put("launches", next.probes).put("time", System.currentTimeMillis())
                 .put("ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
             if (destination != null) row.put("folder", destination.toString())
-            val data = ByteBuffer.wrap((row.toString() + "\n").toByteArray())
-            val options = if (event == "BEGIN") setOf(CREATE_NEW, WRITE, NOFOLLOW_LINKS)
-                          else setOf(APPEND, WRITE, NOFOLLOW_LINKS)
+            val bytes = (row.toString() + "\n").toByteArray()
+            val options = if (event == "BEGIN") setOf(CREATE_NEW, READ, WRITE, NOFOLLOW_LINKS)
+                          else setOf(READ, WRITE, NOFOLLOW_LINKS)
             FileChannel.open(path(id), options).use { out ->
-                require(out.size() == size && size + data.remaining() <= 65536)
-                while (data.hasRemaining()) check(out.write(data) > 0)
-                out.force(true)
-                size = out.size()
+                checkNotNull(out.tryLock()).use {
+                    require(out.size() == prefix.size.toLong() && prefix.size + bytes.size <= 65536)
+                    val prior = ByteBuffer.allocate(prefix.size)
+                    while (prior.hasRemaining()) check(out.read(prior) > 0)
+                    require(prefix.contentEquals(prior.array()))
+                    val data = ByteBuffer.wrap(bytes)
+                    while (data.hasRemaining()) check(out.write(data) > 0)
+                    out.force(true)
+                }
             }
+            prefix += bytes
             stage = next
+            if (stage.event != "VERIFIED") calculation = null
         }
     }
 
@@ -202,28 +221,45 @@ internal fun checkJournal() {
         stopped.append("STOP")
         check("остановлена" in book.describe(stopped.id))
 
-        val chain = ChainProcess()
-        chain.recorded(book, OrderJournal.Kind.CHAIN) { checkNotNull(chain.ticket).append("RUN") }
-        check("проверен" in book.describe(checkNotNull(chain.ticket).id))
+        val chain = ChainDialog()
+        fun confirm(): ConfirmedOrder<Int> {
+            chain.receive("Удвой число")
+            chain.receive("7")
+            return checkNotNull(chain.receive("Подтверждаю")?.confirmed)
+        }
+        val permit = confirm()
+        val worker = ChainProcess()
+        // Нельзя открыть Песочницу без квитанции или подставить другой заказ с теми же данными.
+        check(runCatching { worker.execute(permit) }.exceptionOrNull() is IllegalStateException)
+        check(runCatching { worker.recorded(book, permit) { worker.execute(confirm()) } }
+            .exceptionOrNull() is IllegalStateException)
+        check(worker.ticket?.id == permit.id && "Допущено проб — 0" in book.describe(permit.id))
         val cancelled = ChainProcess()
         check(runCatching {
-            cancelled.recorded(book, OrderJournal.Kind.REPAIR) {
-                val receipt = checkNotNull(cancelled.ticket)
-                receipt.append("RUN")
+            cancelled.recorded(book, confirm()) {
                 cancelled.cancel()
                 cancelled.ensureActive()
-                receipt.append("RUN")
             }
         }.isFailure)
         check("отменён" in book.describe(checkNotNull(cancelled.ticket).id))
-        val probe = ChainProcess()
-        probe.recorded(book, OrderJournal.Kind.FALCON) {
-            val receipt = checkNotNull(probe.ticket)
-            receipt.append("RUN")
-            check(runCatching { receipt.append("RUN") }.isFailure)
-            check(runCatching { receipt.append("VERIFIED") }.isFailure)
-        }
-        check("Вызовов модели — 1" in book.describe(checkNotNull(probe.ticket).id))
+        val missing = confirm()
+        check(runCatching { ChainProcess().recorded(book, missing) { 14 } }.isFailure)
+        check("остановлена" in book.describe(missing.id))
+        val plain = confirm()
+        val receipt = book.begin(plain.kind, plain.id)
+        val steps = OrderSteps(plain, receipt)
+        check(runCatching { steps.start(confirm()) }.isFailure)
+        steps.start(plain)
+        check(runCatching { steps.start(plain) }.isFailure)
+        steps.complete(steps.verify(plain, "INT1 14"))
+        check("проверен" in book.describe(plain.id))
+
+        val probe = book.begin(OrderJournal.Kind.FALCON)
+        probe.append("RUN")
+        check(runCatching { probe.append("RUN") }.isFailure)
+        check(runCatching { probe.append("VERIFIED") }.isFailure)
+        probe.append("DONE")
+        check("Вызовов модели — 1" in book.describe(probe.id))
         val failed = book.begin(OrderJournal.Kind.FALCON)
         failed.append("RUN")
         failed.append("STOP")
@@ -231,8 +267,23 @@ internal fun checkJournal() {
         val denied = OrderJournal(broken.resolve("orders"))
         var ran = false
         check(runCatching {
-            ChainProcess().recorded(denied, OrderJournal.Kind.CHAIN) { ran = true }
+            ChainProcess().recorded(denied, confirm()) { ran = true }
         }.exceptionOrNull() is JournalFailure && !ran)
+        val lostOrder = confirm()
+        val removed = book.begin(lostOrder.kind, lostOrder.id)
+        val removedPath = directory.resolve("${lostOrder.id}.jsonl")
+        Files.delete(removedPath)
+        check(runCatching { OrderSteps(lostOrder, removed).start(lostOrder) }.isFailure)
+        check(Files.notExists(removedPath))
+        val altered = confirm()
+        val alteredTicket = book.begin(altered.kind, altered.id)
+        val alteredFile = directory.resolve("${altered.id}.jsonl")
+        val prefix = Files.readString(alteredFile)
+        val changed = prefix.replace("BEGIN", "OTHER")
+        check(prefix != changed && prefix.length == changed.length)
+        Files.writeString(alteredFile, changed)
+        check(runCatching { OrderSteps(altered, alteredTicket).start(altered) }.isFailure)
+        check(Files.readString(alteredFile) == changed && "неизвестен" in book.describe(altered.id))
         val selected = OrderJournal.selected(directory)
         val alternate = selected.begin(OrderJournal.Kind.CHAIN)
         alternate.append("CANCEL")

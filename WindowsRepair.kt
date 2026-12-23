@@ -97,13 +97,16 @@ internal class Reproduce(val original: Original, val failure: Example) : WindowO
 
 /** At most two actual probes here, even if a future policy allows more. One confirmation, no retries. */
 internal class CalculatorRun(
-    private val candidate: ConfirmedOrder<VerifiedCalculation>,
+    val candidate: ConfirmedOrder<VerifiedCalculation>,
     private val previous: ConfirmedOrder<Boolean>? = null, val original: Original? = null,
     private val clock: () -> Long = System::nanoTime
 ) {
     private val created = clock()
     private var used = false
-    init { require((previous == null) == (original == null)) }
+    init {
+        require(previous === candidate.before)
+        require((previous?.order as? Reproduce)?.original === original)
+    }
 
     @Synchronized fun execute(process: ChainProcess): VerifiedCalculation {
         check(!used)
@@ -155,7 +158,7 @@ internal fun checkRepair(folder: Path, parent: Path, book: OrderJournal) {
     check(runCatching { expired.execute(ChainProcess()) }.exceptionOrNull() is IllegalStateException)
     val run = repairSample(source).run()
     val worker = ChainProcess()
-    val result = worker.recorded(book, OrderJournal.Kind.REPAIR) { run.execute(worker) }
+    val result = worker.recorded(book, run.candidate) { run.execute(worker) }
     val id = checkNotNull(worker.ticket).id
     check(runCatching { run.execute(worker) }.isFailure)
     check(result.formula.value(listOf(6, 2, 8, 1)) == 22)
