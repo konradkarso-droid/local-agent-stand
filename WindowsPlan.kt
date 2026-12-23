@@ -237,7 +237,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
             return
         }
         val trial = order.confirm()
-        work("Проверяю файл, Песочницу и генерацию на RTX 3060…", trial::run, OrderJournal.Kind.FALCON) { n ->
+        work("Проверяю файл, Песочницу и генерацию на RTX 3060…", trial::run, trial.permit) { n ->
             "Falcon-H1 выполнил пробу на RTX 3060. Получено токенов — $n. " +
                 "Проверил генерацию. Диалог и быстрый суд ещё не проверял."
         }
@@ -265,7 +265,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
 
     private fun <T> work(
         title: String, run: (ChainProcess) -> T,
-        kind: OrderJournal.Kind? = null, continuation: OrderJournal.Ticket? = null,
+        approval: ConfirmedOrder<*>? = null, continuation: OrderJournal.Ticket? = null,
         protectedFolder: Path? = null, modelCheck: Boolean = false,
         success: (T) -> String
     ) {
@@ -280,18 +280,18 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
         status.text = title
         object : SwingWorker<T, Unit>() {
             override fun doInBackground(): T {
-                if (kind == null) return run(worker)
+                if (approval == null) return run(worker)
                 val book = try {
                     alternativeFolder?.let { OrderJournal.selected(it, protectedFolder) } ?: journal()
                 } catch (e: Exception) { throw JournalFailure(e) }
-                return worker.recorded(book, kind) { run(worker) }
+                return worker.recorded(book, approval) { run(worker) }
             }
             override fun done() {
                 if (active !== worker) return
                 active = null
                 val message = try {
                     val result = get()
-                    if (kind == OrderJournal.Kind.CREATE || kind == OrderJournal.Kind.REPAIR)
+                    if (approval?.kind?.delivery == true)
                         pendingTicket = checkNotNull(worker.ticket)
                     success(result)
                 } catch (e: java.util.concurrent.ExecutionException) {
@@ -300,12 +300,12 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
                     else if (modelCheck)
                         "Не смог сверить модель. Проверь, что GGUF доступен локально, файл цел и профиль доступен. " +
                             "Если менял модель, выбери её заново. Движок не запускал."
-                    else if (e.cause is JournalFailure && kind != null && worker.ticket == null) {
+                    else if (e.cause is JournalFailure && approval != null && worker.ticket == null) {
                         // Only before the first admission. Reuse the same permit and its original deadline.
                         val fallback = chooseJournal(saveReceipt = true)
                         if (fallback != null) {
                             alternative = fallback
-                            work(title, run, kind, protectedFolder = protectedFolder, success = success)
+                            work(title, run, approval, protectedFolder = protectedFolder, success = success)
                             return
                         }
                         "Квитанция не создана. Расчёт не запускал. План снят."
@@ -412,8 +412,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
             status.text = if (calculator.active) "Продолжи или напиши «Отмена»" else "Опиши задачу"
             if (build.permit != null) {
                 val series = build.run()
-                val kind = if (build.original == null) OrderJournal.Kind.CREATE else OrderJournal.Kind.REPAIR
-                work("Проверяю калькулятор", { series.execute(it) }, kind,
+                work("Проверяю калькулятор", { series.execute(it) }, build.permit,
                     protectedFolder = build.original?.folder) { result ->
                     original = build.original
                     ready = result
@@ -446,7 +445,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
         updateModelButton()
         next?.confirmed?.let {
             val permit = it
-            work("Песочница проверяет расчёт", { it.execute(permit) }, OrderJournal.Kind.CHAIN) { result ->
+            work("Песочница проверяет расчёт", { it.execute(permit) }, permit) { result ->
                 "Получилось $result. Моя проверка и Песочница дали одинаковый ответ."
             }
             return
@@ -458,6 +457,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
 
 private fun smokeTest() {
     checkWindowCycle()
+    checkOrderSteps()
     checkJournal()
     checkModelProfile()
     checkFalconOrder()
@@ -588,7 +588,16 @@ fun main(args: Array<String>) {
         check(!dialog.active && dialog.receive("Подтверждаю") == null)
         check(runCatching { plan.order.checked("INT1 25") }.isFailure)
         try {
-            check(ChainProcess().execute(plan) == 26)
+            val temp = java.nio.file.Files.createTempDirectory("check-chain-").toRealPath()
+            try {
+                val worker = ChainProcess()
+                val book = OrderJournal(temp)
+                check(worker.recorded(book, plan) { worker.execute(plan) } == 26)
+                check("проверен" in book.describe(plan.id))
+            } finally {
+                java.nio.file.Files.deleteIfExists(temp.resolve("${plan.id}.jsonl"))
+                java.nio.file.Files.deleteIfExists(temp)
+            }
         } catch (e: ImageMismatch) {
             kotlin.system.exitProcess(3)
         } catch (e: Exception) {
@@ -601,9 +610,8 @@ fun main(args: Array<String>) {
             val worker = ChainProcess()
             val parent = java.nio.file.Path.of(args[1])
             val book = OrderJournal(parent.resolve("journal"))
-            val result = worker.recorded(book, OrderJournal.Kind.CREATE) {
-                worker.execute(sampleCalculator(twoRows = true))
-            }
+            val approval = sampleCalculator(twoRows = true)
+            val result = worker.recorded(book, approval) { worker.execute(approval) }
             val key = checkNotNull(worker.ticket).id
             val folder = Delivery.save(result, parent, ChainProcess(continuation = worker.ticket))
             check("выдана" in book.describe(key) && folder.toString() in book.describe(key))

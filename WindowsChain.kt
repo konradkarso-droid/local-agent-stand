@@ -35,13 +35,30 @@ internal class ChainOrder(val chain: IntChain, val input: Int) : WindowOrder<Int
 
 private val PROCESS = ActionType.EXTERNAL_PROCESS
 
-internal class ConfirmedOrder<out T : Any> private constructor(val order: WindowOrder<T>, private val grant: TaskAuthorization) {
+internal class ConfirmedOrder<out T : Any> private constructor(
+    val order: WindowOrder<T>, private val grant: TaskAuthorization, val id: String,
+    val before: ConfirmedOrder<Boolean>?
+) {
+    val kind get() = when (order) {
+        is ChainOrder -> OrderJournal.Kind.CHAIN
+        is FalconOrder -> OrderJournal.Kind.FALCON
+        is Reproduce -> OrderJournal.Kind.REPAIR
+        is CalculatorOrder -> if (order.parent != null) OrderJournal.Kind.REPAIR else OrderJournal.Kind.CREATE
+    }
+
     companion object {
-        fun <T : Any> fromDialog(order: WindowOrder<T>): ConfirmedOrder<T> {
-            val session = UUID.randomUUID().toString() + "/" + order.wire()
+        fun <T : Any> fromDialog(order: WindowOrder<T>, before: ConfirmedOrder<Boolean>? = null): ConfirmedOrder<T> {
+            val restore = before?.order as? Reproduce
+            if (before != null) require(restore != null && order is CalculatorOrder)
+            if (order is CalculatorOrder) {
+                require(order.parent == restore?.original?.revision)
+                if (restore != null) require(restore.failure in order.examples)
+            }
+            val id = before?.id ?: UUID.randomUUID().toString()
+            val session = id + "/" + order.wire()
             val grant = TaskAuthorization.grantedByHuman(PROCESS, order.component, session, "local-window",
                 lifetimeMs = TimeUnit.MINUTES.toMillis(5))
-            return ConfirmedOrder(order, grant)
+            return ConfirmedOrder(order, grant, id, before)
         }
     }
 
@@ -117,22 +134,30 @@ internal class ChainProcess(
     @Volatile var saving = false
         private set
 
-    fun <T> recorded(book: OrderJournal, kind: OrderJournal.Kind, action: () -> T): T {
-        check(ticket == null)
-        ensureActive()
-        val entry = try { book.begin(kind) } catch (e: Exception) { throw JournalFailure(e) }
-        ticket = entry
+    private var steps: OrderSteps? = null
+
+    fun <T> recorded(book: OrderJournal, approved: ConfirmedOrder<*>, action: () -> T): T {
+        check(approved.order !is Reproduce)
+        val sequence = synchronized(this) {
+            check(ticket == null)
+            ensureActive()
+            val entry = try { book.begin(approved.kind, approved.id) } catch (e: Exception) { throw JournalFailure(e) }
+            ticket = entry
+            OrderSteps(approved, entry).also { steps = it }
+        }
         try {
             ensureActive()
             val result = action()
             synchronized(this) {
                 ensureActive()
-                entry.append(if (kind.delivery) "VERIFIED" else "DONE")
+                sequence.complete(result)
             }
             return result
         } catch (e: Exception) {
             finish(if (cancelled) "CANCEL" else "STOP")
             throw e
+        } finally {
+            steps = null
         }
     }
 
@@ -205,13 +230,16 @@ internal class ChainProcess(
         return root
     }
 
-    fun <T : Any> execute(confirmed: ConfirmedOrder<T>, deadline: Long? = null): T =
-        cycle.once({ runWorker(confirmed, deadline) }) { reply ->
+    fun <T : Any> execute(confirmed: ConfirmedOrder<T>, deadline: Long? = null): T {
+        val sequence = checkNotNull(steps)
+        sequence.expect(confirmed)
+        return cycle.once({ runWorker(confirmed, deadline, sequence) }) { reply ->
             ensureActive()
-            confirmed.order.checked(reply)
+            sequence.verify(confirmed, reply)
         }
+    }
 
-    private fun runWorker(confirmed: ConfirmedOrder<*>, deadline: Long?): String {
+    private fun runWorker(confirmed: ConfirmedOrder<*>, deadline: Long?, sequence: OrderSteps): String {
         val probe = confirmed.order is FalconOrder
         if (probe) require(deadline != null && ticket?.kind == OrderJournal.Kind.FALCON)
         fun remaining(): Long {
@@ -229,8 +257,7 @@ internal class ChainProcess(
         val proc = synchronized(this) {
             ensureActive()
             check(remaining() > 0)
-            payload = confirmed.consume()
-            ticket?.append("RUN")
+            payload = sequence.start(confirmed)
             ensureActive()
             check(remaining() > 0)
             ProcessBuilder(root.resolve("runtime/python.exe").toString(), "-I", "-B", "-S",

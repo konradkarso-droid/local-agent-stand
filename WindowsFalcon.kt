@@ -27,7 +27,7 @@ internal class FalconOrder(val model: LocalWeights) : WindowOrder<Int> {
     fun confirm(now: Long = System.nanoTime()) = FalconTrial(ConfirmedOrder.fromDialog(this), now)
 }
 
-internal class FalconTrial(private val permit: ConfirmedOrder<Int>, start: Long) {
+internal class FalconTrial(val permit: ConfirmedOrder<Int>, start: Long) {
     private val deadline = start + TimeUnit.MINUTES.toNanos(2)
 
     fun run(worker: ChainProcess): Int {
@@ -77,7 +77,7 @@ internal fun checkFalconOrder() {
         val worker = ChainProcess()
         val expired = order.confirm(System.nanoTime() - TimeUnit.MINUTES.toNanos(2))
         check(runCatching {
-            worker.recorded(book, OrderJournal.Kind.FALCON) { expired.run(worker) }
+            worker.recorded(book, expired.permit) { expired.run(worker) }
         }.isFailure)
         val text = book.describe(checkNotNull(worker.ticket).id)
         check("Проба остановлена" in text && "Допущено проб — 0" in text)
