@@ -109,8 +109,10 @@ internal class OrderJournal(private val directory: Path) {
         }
     }
 
-    fun last(): String {
-        if (Files.notExists(directory, NOFOLLOW_LINKS)) return "Здесь ещё нет квитанций."
+    data class Reading(val message: String, val known: Boolean = false)
+    fun last(): String = lastReading().message
+    fun lastReading(): Reading {
+        if (Files.notExists(directory, NOFOLLOW_LINKS)) return Reading("Здесь ещё нет квитанций.")
         val name = Files.list(root()).use { files ->
             files.filter { file ->
                 val key = file.fileName.toString().removeSuffix(".jsonl")
@@ -118,16 +120,17 @@ internal class OrderJournal(private val directory: Path) {
                     runCatching { UUID.fromString(key).toString() == key }.getOrDefault(false)
             }.max(compareBy<Path>({ Files.getLastModifiedTime(it, NOFOLLOW_LINKS) }, { it.fileName }))
                 .orElse(null)?.fileName?.toString()
-        } ?: return "Здесь ещё нет квитанций."
-        return describe(name.removeSuffix(".jsonl"))
+        } ?: return Reading("Здесь ещё нет квитанций.")
+        return read(name.removeSuffix(".jsonl"))
     }
 
-    fun describe(id: String): String {
+    fun describe(id: String): String = read(id).message
+    private fun read(id: String): Reading {
         val file = path(id)
         require(Files.isRegularFile(file, NOFOLLOW_LINKS))
         val bytes = Files.newInputStream(file, NOFOLLOW_LINKS).use { it.readNBytes(65537) }
         val unknown = "Исход неизвестен. Проверь папку результата. Повторно ничего не запускал."
-        if (bytes.size !in 1..65536 || bytes.last() != 10.toByte()) return "$id\n$unknown"
+        if (bytes.size !in 1..65536 || bytes.last() != 10.toByte()) return Reading("$id\n$unknown")
         return try {
             val lines = bytes.decodeToString(throwOnInvalidSequence = true).dropLast(1).lines()
             require(lines.size in 1..6)
@@ -153,10 +156,11 @@ internal class OrderJournal(private val directory: Path) {
                 "SAVING" -> "$unknown\n$folder"
                 else -> unknown
             }
-            "${kind.title} · $id\n$result\nДопущено проб — ${stage.probes}, " +
-                "прошло ${rows.last().getLong("ms")} мс. Вызовов модели — 0."
+            Reading("${kind.title} · $id\n$result\nДопущено проб — ${stage.probes}, " +
+                "прошло ${rows.last().getLong("ms")} мс. Вызовов модели — 0.",
+                stage.event in setOf("PUBLISHED", "DONE", "STOP", "CANCEL"))
         } catch (_: Exception) {
-            "$id\n$unknown"
+            Reading("$id\n$unknown")
         }
     }
 }
@@ -165,7 +169,7 @@ internal fun checkJournal() {
     val directory = Files.createTempDirectory("alexander-orders-").toRealPath()
     try {
         val book = OrderJournal(directory)
-        check("ещё нет" in book.last())
+        check("ещё нет" in book.last() && !book.lastReading().known)
         val t = book.begin(OrderJournal.Kind.REPAIR)
         t.append("RUN")
         check("неизвестен" in OrderJournal(directory).last())
@@ -177,7 +181,7 @@ internal fun checkJournal() {
         t.append("SAVING", directory)
         check("неизвестен" in book.describe(t.id))
         t.append("PUBLISHED")
-        check("выдана" in book.describe(t.id))
+        check("выдана" in book.describe(t.id) && book.lastReading().known)
         check(runCatching { t.append("RUN") }.isFailure)
         check(runCatching { book.describe("../other") }.isFailure)
         val second = book.begin(OrderJournal.Kind.CHAIN)
