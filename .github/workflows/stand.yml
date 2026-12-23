@@ -75,5 +75,6 @@ jobs:
           unset KOTLIN_HOME
           python3 -B start.py --check-forge
           python3 -B tests/accept_core.py -v
+          python3 -B tests/accept_review.py -v
           python3 -B tests/accept_forge.py
           python3 -B start.py --check-forge

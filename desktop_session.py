@@ -129,7 +129,7 @@ class Coordinator:
                 break
             reply = self.exchange(dict(op="turn", text=text))
             op = reply.get("op")
-            if op == "mode" and reply.get("mode") in ("program", "repair", "build"):
+            if op == "mode" and reply.get("mode") in ("program", "repair", "build", "review"):
                 self.mode = reply["mode"]
                 return True
             if op == "plan":
@@ -221,6 +221,9 @@ def converse(folder, permitted, read, show, session):
             show("Работает отдельная Кузница. Проверка Песочницы и подтверждение плана обязательны.")
         elif not core.discuss(read, show):
             return None
+        if core and core.mode == "review":
+            import calculator_review
+            return calculator_review.review(start.STATE, guard, read, show)
         return session(start.ROOT, Path.cwd(), read, guard, show, coordinator=core)
     finally:
         if core:
@@ -240,6 +243,8 @@ def main(folder):
                           show, alexander_session.session)
         if result is None:
             return 1
+        if result["status"] == "reviewed":
+            return 0
         show(alexander_session.explain(result))
         if "path" in result:
             show(result["path"])
