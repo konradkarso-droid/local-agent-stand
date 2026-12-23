@@ -28,3 +28,51 @@ jobs:
         env:
           PYTHONPATH: .stand/Sandbox/prostranstvo
         run: python3 -m unittest discover -s tests -v
+
+  forge-install:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Сборка Bubblewrap без привилегий для запуска
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          uname -smr
+          sudo timeout 180 apt-get update -qq
+          sudo timeout 120 apt-get install -y --no-install-recommends libcap-dev meson ninja-build
+          # stand.py запускает JVM с PATH=/usr/bin:/bin, без JAVA_HOME.
+          # JDK уже есть на машине. Используем его из штатного /usr/lib внутри Sandbox.
+          test -x "$JAVA_HOME_17_X64/bin/javac"
+          jdk=/usr/lib/jvm/forge-17
+          sudo mkdir -p /usr/lib/jvm
+          sudo cp -a "$(realpath "$JAVA_HOME_17_X64")" "$jdk"
+          sudo update-alternatives --install /usr/bin/java java "$jdk/bin/java" 1710
+          sudo update-alternatives --set java "$jdk/bin/java"
+          echo "JAVA_HOME=$jdk" >> "$GITHUB_ENV"
+          echo "$jdk/bin" >> "$GITHUB_PATH"
+          curl -fsSL --retry 2 --max-time 60 --proto '=https' -o bwrap.tar.xz https://github.com/containers/bubblewrap/releases/download/v0.13.1/bubblewrap-0.13.1.tar.xz
+          echo "0e85c8702248b8dd64144f594147553650cdd0e4c951690345faace79c217c4d  bwrap.tar.xz" | sha256sum -c -
+          tar -xf bwrap.tar.xz
+          meson setup bb-build bubblewrap-0.13.1 -Dtests=false -Dman=disabled -Dbash_completion=disabled -Dzsh_completion=disabled
+          ninja -C bb-build bwrap
+          echo "$RUNNER_TEMP/bb-build" >> "$GITHUB_PATH"
+      - name: Получить Песочницу, Kotlin и Кузницу через установщик
+        run: |
+          unset KOTLIN_HOME
+          test "$(command -v bwrap)" = "$RUNNER_TEMP/bb-build/bwrap"
+          python3 -B start.py --prepare-forge
+      - name: Повторная проверка, отмена, программа и ремонт в терминале
+        env:
+          GIT_ALLOW_PROTOCOL: file
+        run: |
+          unset KOTLIN_HOME
+          python3 -B start.py --check-forge
+          python3 -B tests/accept_forge.py
+          python3 -B start.py --check-forge

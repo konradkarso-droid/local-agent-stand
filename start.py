@@ -25,9 +25,11 @@ def git(checkout, *args, capture=False):
     ).stdout
 
 
-def prepare():
-    STATE.mkdir(exist_ok=True)
+def prepare(*, install=True):
     if not CHECKOUT.exists():
+        if not install:
+            raise RuntimeError("Нужна подготовка. Запустите python3 start.py --prepare-forge.")
+        STATE.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="prepare-", dir=STATE) as staging:
             incoming = Path(staging) / "Sandbox"
             incoming.mkdir()
@@ -75,10 +77,13 @@ def check_host(source):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Установочный стенд локальной GGUF-модели")
+    parser = argparse.ArgumentParser(description="Стенд локальной GGUF-модели и Кузницы")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--prepare", action="store_true", help="подготовить закреплённый код Sandbox")
     modes.add_argument("--check-host", action="store_true", help="проверить зависимости и изоляцию без модели")
+    modes.add_argument("--forge", action="store_true", help="подготовить Кузницу и начать диалог")
+    modes.add_argument("--prepare-forge", action="store_true", help="подготовить Кузницу без заказа")
+    modes.add_argument("--check-forge", action="store_true", help="проверить компоненты Кузницы без скачивания")
     parser.add_argument("--no-browser", action="store_true", help="показать адрес в терминале")
     args = parser.parse_args()
 
@@ -87,6 +92,9 @@ def main():
             raise RuntimeError("Этот установочный комплект рассчитан на Linux x86-64.")
         if sys.version_info < (3, 11):
             raise RuntimeError("Нужен Python 3.11 или новее.")
+        if args.forge or args.prepare_forge or args.check_forge:
+            import forge_setup
+            return forge_setup.launch(install=not args.check_forge, chat=args.forge)
         source = prepare()
         if args.prepare:
             print(f"Подготовлена Sandbox {REVISION}.")
