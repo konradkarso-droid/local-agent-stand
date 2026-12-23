@@ -13,8 +13,8 @@ import zipfile
 import start
 
 REPO = "https://github.com/konradkarso-droid/agent-mobile.git"
-REVISION = "01be385db27c215c35ce4a53d923e4a9f696a2d7"
-SOURCES = "e0f1b9964eae2b6221882c7bfafcd912503be2441fbc1135183b378c506e30c7"
+REVISION = "daf3c4e32e354d9150e711de00e417176d0221d5"
+SOURCES = "9e2109883bb5330ce104b94e6783a6f5a6598ed57c2f3fbd0addc27e37eba889"
 DESKTOP = Path("tools/forge/desktop")
 SELECTED = (str(DESKTOP), "tools/code-spectrum",
             "app/src/main/java/com/uroboros/util/LexemeSpectrum.kt",
@@ -29,7 +29,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify_sources(root):
+def verify_sources(root, expected=None):
     # Проверяем также добавленные файлы в каталогах импорта.
     value = hashlib.sha256()
     if root.is_symlink() or not root.is_dir():
@@ -43,8 +43,8 @@ def verify_sources(root):
         if not path.is_file():
             raise RuntimeError("Необычный файл в установке Кузницы.")
         value.update(relative.as_posix().encode() + b"\0" + bytes.fromhex(digest(path)))
-    if value.hexdigest() != SOURCES:
-        raise RuntimeError("Состав или содержимое исходников Кузницы изменились.")
+    if value.hexdigest() != (SOURCES if expected is None else expected):
+        raise RuntimeError("Состав или содержимое исходников изменились.")
 
 
 def manifest(root, env):
@@ -62,19 +62,23 @@ def verify_build(root, env):
         raise RuntimeError("Изменилась сборка Кузницы или путь к её инструментам.")
 
 
+def checkout(src, revision, selected):
+    src.mkdir()
+    start.git(src, "init", "-q")
+    start.git(src, "fetch", "-q", "--depth=1", REPO, revision)
+    if start.git(src, "rev-parse", "FETCH_HEAD", capture=True).strip() != revision:
+        raise RuntimeError("Git вернул другую версию исходников.")
+    start.git(src, "-c", "core.autocrlf=false", "checkout", "-q", "FETCH_HEAD", "--", *selected)
+    shutil.rmtree(src / ".git")
+
+
 def install_sources(directory, env):
     if directory.exists() or directory.is_symlink():
         verify_build(directory, env)
         return
     with tempfile.TemporaryDirectory(dir=start.STATE, prefix="forge-setup-") as work:
         src = Path(work) / "sources"
-        src.mkdir()
-        start.git(src, "init", "-q")
-        start.git(src, "fetch", "-q", "--depth=1", REPO, REVISION)
-        if start.git(src, "rev-parse", "FETCH_HEAD", capture=True).strip() != REVISION:
-            raise RuntimeError("Git вернул другую версию Кузницы.")
-        start.git(src, "-c", "core.autocrlf=false", "checkout", "-q", "FETCH_HEAD", "--", *SELECTED)
-        shutil.rmtree(src / ".git")
+        checkout(src, REVISION, SELECTED)
         verify_sources(src)
         for args in (["tools/code-spectrum/run.sh", "--build-inventory"],
                      [str(DESKTOP / "build-mixed.sh")]):
@@ -143,7 +147,11 @@ def isolation(source):
 
 
 def launch(*, install, chat):
-    print("ПК · диалог Кузницы. Полное ядро, память и мотивация Александра пока не перенесены.", flush=True)
+    print("ПК · диалог с Кузницей. Память и мотивация Александра пока не перенесены.", flush=True)
+    from desktop_session import temperature
+    if install and temperature() == "CRITICAL":
+        print("Обнаружен перегрев. Подготовка и запуск остановлены.", file=sys.stderr)
+        return 2
     root = start.STATE / ("forge-" + REVISION)
     failure = []
 
@@ -178,14 +186,19 @@ def launch(*, install, chat):
     if failure:
         print("Заказ не запущен. Устраните указанные причины и повторите проверку.", file=sys.stderr)
         return 2
+    import core_setup
+    folder = probe("Переносимое ядро Александра", lambda: core_setup.prepare(install, env))
     if not chat:
+        if not folder:
+            print("Отдельный диалог Кузницы можно подтвердить через --forge.", file=sys.stderr)
+            return 2
         print("Компоненты готовы. Для диалога запустите python3 start.py --forge.")
         return 0
     if not (sys.stdin.isatty() and sys.stderr.isatty()):
         print("Для диалога запустите --forge в своём терминале.", file=sys.stderr)
         return 2
     # Текущий каталог нужен для выбора исходников. Исключаем его из поиска модулей.
-    code = ("import sys; sys.path.insert(0,sys.argv.pop(1)); "
-            "import alexander_session; raise SystemExit(alexander_session.main())")
+    code = ("import sys; sys.path[:0]=[sys.argv[2],sys.argv[1]]; "
+            "from desktop_session import main; raise SystemExit(main(sys.argv[3]))")
     os.execve(sys.executable, [sys.executable, "-I", "-B", "-S", "-c", code,
-                               str(root / DESKTOP), str(start.ROOT)], env)
+                               str(root / DESKTOP), str(start.ROOT), str(folder) if folder else ""], env)

@@ -31,7 +31,7 @@ jobs:
 
   forge-install:
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -63,7 +63,7 @@ jobs:
           meson setup bb-build bubblewrap-0.13.1 -Dtests=false -Dman=disabled -Dbash_completion=disabled -Dzsh_completion=disabled
           ninja -C bb-build bwrap
           echo "$RUNNER_TEMP/bb-build" >> "$GITHUB_PATH"
-      - name: Получить Песочницу, Kotlin и Кузницу через установщик
+      - name: Получить Песочницу, Kotlin, ядро Александра и Кузницу через установщик
         run: |
           unset KOTLIN_HOME
           test "$(command -v bwrap)" = "$RUNNER_TEMP/bb-build/bwrap"
@@ -74,5 +74,6 @@ jobs:
         run: |
           unset KOTLIN_HOME
           python3 -B start.py --check-forge
+          python3 -B tests/accept_core.py -v
           python3 -B tests/accept_forge.py
           python3 -B start.py --check-forge
