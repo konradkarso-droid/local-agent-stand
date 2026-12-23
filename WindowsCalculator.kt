@@ -7,7 +7,7 @@ internal class ControlMismatch : Exception()
 
 internal class CalculatorOrder(
     val labels: List<String>, val formula: Formula, val examples: List<Example>,
-    private val controls: List<Example>
+    private val controls: List<Example>, private val parent: String? = null
 ) : WindowOrder<VerifiedCalculation> {
     override val component = "WindowsCalculator"
     val count get() = controls.size
@@ -35,18 +35,18 @@ internal class CalculatorOrder(
         }
         check(reply == predictions.joinToString(" ", "CALC1 "))
         if (rows.any { !formula.agrees(it) }) throw ControlMismatch()
-        return VerifiedCalculation(labels, formula, examples, count)
+        return VerifiedCalculation(labels, formula, examples, count, parent)
     }
 }
 
 internal data class VerifiedCalculation(
-    val labels: List<String>, val formula: Formula, val examples: List<Example>, val controlCount: Int
+    val labels: List<String>, val formula: Formula, val examples: List<Example>, val controlCount: Int, val parent: String? = null
 )
 
-private val namePattern = Regex("""[\p{L}][\p{L}0-9_]{0,23}""")
+internal val namePattern = Regex("""[\p{L}][\p{L}0-9_]{0,23}""")
 
 internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTime) {
-    private enum class Phase { IDLE, NAMES, OPEN, QUESTION, CONTROL, CONFIRM }
+    private enum class Phase { IDLE, NAMES, OPEN, QUESTION, CONTROL, CONFIRM, ERROR, CONFLICT }
     private var phase = Phase.IDLE
     private var names = emptyList<String>()
     private val examples = mutableListOf<Example>()
@@ -54,13 +54,31 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
     private var question = emptyList<Int>()
     private var selected: Formula? = null
     private var planned = 0L
+    private var source: Original? = null
+    private var failure: Example? = null
     val active get() = phase != Phase.IDLE
     val awaitingRows get() = phase == Phase.OPEN || phase == Phase.CONTROL
-    data class Reply(val text: String, val permit: ConfirmedOrder<VerifiedCalculation>? = null)
+    data class Reply(val text: String, val permit: ConfirmedOrder<VerifiedCalculation>? = null,
+                     val before: ConfirmedOrder<Boolean>? = null, val original: Original? = null) {
+        fun run() = CalculatorRun(checkNotNull(permit), before, original)
+    }
+
+    fun repair(snapshot: Original): Reply {
+        clear()
+        source = snapshot
+        names = snapshot.state.labels
+        examples.addAll(snapshot.state.examples)
+        phase = Phase.ERROR
+        return Reply("Сверил программу ${snapshot.revision.take(12)}. По сохранённой формуле " +
+            "${snapshot.state.formula.format(names)}. На каких входах она ошибается? " +
+            "Введи ${names.joinToString(" ")} и ожидаемый ответ через =.")
+    }
 
     fun clear() {
         phase = Phase.IDLE
         names = emptyList()
+        source = null
+        failure = null
         examples.clear()
         controls.clear()
         selected = null
@@ -81,6 +99,36 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         if (text.lowercase().trimEnd('.', '!') in setOf("отмена", "отмени", "нет", "стоп", "не надо"))
             return stop("Заказ отменён. Ничего не запускал.")
         if (text.length > 1600 || text.any { it.isISOControl() }) return stop("План снят. Нужна одна реплика.")
+        if (phase == Phase.ERROR) {
+            val row = Example.parse(text, names.size) ?: return Reply("Дай пример с целыми входами и ожидаемым ответом через =.")
+            val actual = checkNotNull(source).state.formula.value(row.inputs)
+            if (actual == row.expected) return Reply("Получаю $actual. Ошибка не проявилась. Дай другой пример или отмени заказ.")
+            failure = row
+            if (examples.any { it.inputs == row.inputs }) {
+                phase = Phase.CONFLICT
+                return Reply("На этих входах раньше было $actual, теперь ожидается ${row.expected}. " +
+                    "Изменилось условие? Напиши «Условие изменилось», чтобы заменить этот пример только в копии, " +
+                    "«Ошибка в примере», чтобы ввести заново, или «Отмена».")
+            }
+            if (examples.size >= 15) return stop("Вместе с новым примером не осталось места для контроля. Оригинал цел.")
+            examples.add(row)
+            return search()
+        }
+        if (phase == Phase.CONFLICT) {
+            when (text.lowercase().trimEnd('.', '!')) {
+                "ошибка в примере" -> {
+                    failure = null
+                    phase = Phase.ERROR
+                    return Reply("Прежний пример сохранил. Введи исправленный пример.")
+                }
+                "условие изменилось" -> {
+                    val row = checkNotNull(failure)
+                    examples[examples.indexOfFirst { it.inputs == row.inputs }] = row
+                    return search()
+                }
+                else -> return Reply("Сначала уточни, изменилось ли условие. Разрешение на запуск пока не требуется.")
+            }
+        }
         if (phase == Phase.NAMES) {
             val labels = text.split(Regex("""[ ,]+"""))
             if (labels.size !in 3..4 || labels.any { !namePattern.matches(it) } ||
@@ -95,9 +143,13 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         if (phase == Phase.CONFIRM) {
             if (text.lowercase() != "подтверждаю" || clock() - planned >= TimeUnit.MINUTES.toNanos(5))
                 return stop("План снят. Расчёт не запускал.")
-            val order = CalculatorOrder(names, checkNotNull(selected), examples.toList(), controls.toList())
+            val original = source
+            val order = CalculatorOrder(names, checkNotNull(selected), examples.toList(), controls.toList(), original?.revision)
+            val before = original?.let { ConfirmedOrder.fromDialog(Reproduce(it, checkNotNull(failure))) }
             clear()
-            return Reply("Проверяю формулу и контроль в Песочнице…", ConfirmedOrder.fromDialog(order))
+            return Reply(if (before == null) "Проверяю формулу и контроль в Песочнице…"
+                else "Проверяю исходное расхождение и новую версию в Песочнице…",
+                ConfirmedOrder.fromDialog(order), before, original)
         }
         if (phase == Phase.QUESTION) {
             val expected = text.toIntOrNull() ?: return Reply("Нужен целый ответ для ${question.joinToString(" ")} или «Отмена».")
@@ -137,19 +189,24 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
     private fun plan(): Reply {
         phase = Phase.CONFIRM
         planned = clock()
+        val action = if (source == null) "Одна короткая проверка формулы без модели. " else
+            "Ремонт копии. Исходная версия даст ${source!!.state.formula.value(failure!!.inputs)}, " +
+            "ожидается ${failure!!.expected}. Сначала воспроизведу расхождение, затем проверю новую версию. " +
+            "Две пробы без модели, до пяти минут на серию без повтора. Оригинал сохраню. "
         return Reply("План калькулятора\n${checkNotNull(selected).format(names)}\n" +
             "Открытых примеров — ${examples.size}, контрольных — ${controls.size}. " +
-            "Одна короткая проверка формулы без модели. Температура неизвестна. " +
+            action + "Температура неизвестна. " +
             "Если результаты совпадут, предложу сохранить программу. " +
             "Напиши «Подтверждаю» в течение пяти минут или «Отмена».")
     }
 }
 
-internal fun sampleCalculator(target: Int = 84): ConfirmedOrder<VerifiedCalculation> {
+internal fun sampleCalculator(target: Int = 84, twoRows: Boolean = false): ConfirmedOrder<VerifiedCalculation> {
     val chat = CalculatorDialogue()
     check(chat.receive("Не делай калькулятор") == null)
-    for (line in listOf("Сделай мне калькулятор стоимости заказа", "цена количество доставка скидка",
-            "12 3 5 2 = 39", "6 2 8 1 = 19", "7 4 0 3 = 25", "")) {
+    val lines = listOf("Сделай мне калькулятор стоимости заказа", "цена количество доставка скидка",
+        "12 3 5 2 = 39", "6 2 8 1 = 19")
+    for (line in lines + (if (twoRows) listOf("") else listOf("7 4 0 3 = 25", ""))) {
         check(checkNotNull(chat.receive(line)).permit == null)
     }
     check("уже были" in chat.receive("12 3 5 2 = 39")!!.text)

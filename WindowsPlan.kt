@@ -66,6 +66,7 @@ private class Window : JPanel(BorderLayout(0, 16)) {
     private val calculator = CalculatorDialogue()
     private val save = JButton("Сохранить программу…").apply { isVisible = false }
     private var ready: VerifiedCalculation? = null
+    private var original: Original? = null
     private var active: ChainProcess? = null
 
     init {
@@ -88,8 +89,9 @@ private class Window : JPanel(BorderLayout(0, 16)) {
             }
             if (chooser.showDialog(this, "Создать здесь") == JFileChooser.APPROVE_OPTION) {
                 val path = chooser.selectedFile.toPath()
-                work("Готовлю папку программы", { Delivery.save(result, path, it) }) { directory ->
+                work("Готовлю папку программы", { Delivery.save(result, path, it, original) }) { directory ->
                     ready = null
+                    original = null
                     save.isVisible = false
                     "Калькулятор готов. Открой Calculator.exe в папке $directory. " +
                         "Рядом находятся исходники в sources.zip и квитанция receipt.json."
@@ -150,6 +152,7 @@ private class Window : JPanel(BorderLayout(0, 16)) {
         chain.clear()
         calculator.clear()
         ready = null
+        original = null
         save.isVisible = false
         planning.clear()
         return true
@@ -165,6 +168,7 @@ private class Window : JPanel(BorderLayout(0, 16)) {
         status.text = "Опиши задачу"
         write("Александр", "Могу собрать калькулятор, обсудить проект или проверить расчёт.\n\n" +
             "«Сделай мне калькулятор стоимости заказа»\n" +
+            "«Исправь калькулятор»\n" +
             "«Создай приложение для заметок на компьютере»\n" +
             "«Умножь число на три, затем прибавь пять»\n\n" +
             "Перед расчётом покажу план и спрошу разрешение.")
@@ -189,6 +193,8 @@ private class Window : JPanel(BorderLayout(0, 16)) {
                 } catch (e: java.util.concurrent.ExecutionException) {
                     if (e.cause is ControlMismatch)
                         "Контроль не сошёлся. Программу не выдал. Проверь условие или начни новый заказ."
+                    else if (title == "Сверяю квитанцию и исходники")
+                        "Не смог подтвердить версию. Укажи целую папку Calculator-… с исходниками и квитанцией."
                     else if (ready != null)
                         "Не удалось сохранить папку. Выбери другое место. Повторять расчёт не нужно."
                     else if (e.cause is ImageMismatch)
@@ -200,7 +206,11 @@ private class Window : JPanel(BorderLayout(0, 16)) {
                 }
                 write("Александр", message)
                 save.isEnabled = true
-                status.text = if (ready == null) "Опиши задачу" else "Выбери папку или начни новую задачу"
+                status.text = when {
+                    ready != null -> "Выбери папку или начни новую задачу"
+                    calculator.active -> "Введи пример или напиши «Отмена»"
+                    else -> "Опиши задачу"
+                }
                 reset.text = "Новая задача"
                 field.isEnabled = ready == null
                 send.isEnabled = ready == null
@@ -215,12 +225,29 @@ private class Window : JPanel(BorderLayout(0, 16)) {
         if (text.isEmpty() && !calculator.awaitingRows) return
         field.text = ""
         if (text.isNotEmpty()) write("Вы", text.take(1600))
+        if (!planning.waiting && !chain.active && !calculator.active && direction(text) == "review") {
+            val chooser = JFileChooser().apply {
+                fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                dialogTitle = "Укажи папку выданного калькулятора"
+            }
+            if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+                write("Александр", "Проверка отменена.")
+                return
+            }
+            val path = chooser.selectedFile.toPath()
+            work("Сверяю квитанцию и исходники", { Original.read(path) }) { snapshot ->
+                calculator.repair(snapshot).text
+            }
+            return
+        }
         val build = if (planning.waiting || chain.active) null else calculator.receive(text)
         if (build != null) {
             write("Александр", build.text)
             status.text = if (calculator.active) "Продолжи или напиши «Отмена»" else "Опиши задачу"
-            build.permit?.let { permit ->
-                work("Проверяю калькулятор", { it.execute(permit) }) { result ->
+            if (build.permit != null) {
+                val series = build.run()
+                work("Проверяю калькулятор", { series.execute(it) }) { result ->
+                    original = build.original
                     ready = result
                     save.isVisible = true
                     "Совпали все примеры. Открытых — ${result.examples.size}, контрольных — ${result.controlCount}. " +
@@ -338,8 +365,10 @@ fun main(args: Array<String>) {
     if (args.size == 2 && args[0] == "--check-calculator") {
         try {
             val worker = ChainProcess()
-            val result = worker.execute(sampleCalculator())
-            Delivery.save(result, java.nio.file.Path.of(args[1]), worker)
+            val result = worker.execute(sampleCalculator(twoRows = true))
+            val parent = java.nio.file.Path.of(args[1])
+            val folder = Delivery.save(result, parent, worker)
+            checkRepair(folder, parent)
         } catch (e: Exception) {
             kotlin.system.exitProcess(4)
         }

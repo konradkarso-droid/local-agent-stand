@@ -1,0 +1,162 @@
+package com.uroboros.will.tasks
+
+import org.json.JSONObject
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import java.util.zip.ZipInputStream
+
+/** Only the fixed, verified source format may be read. Never load a selected JAR or executable. */
+internal class Original private constructor(
+    val folder: Path, val revision: String, val state: VerifiedCalculation,
+    private val digest: ByteArray
+) {
+    fun unchanged() {
+        check(digest.contentEquals(read(folder).digest))
+    }
+
+    companion object {
+        private fun bytes(file: Path, limit: Int): ByteArray {
+            require(file.toRealPath() == file && Files.isRegularFile(file, NOFOLLOW_LINKS))
+            return Files.newInputStream(file, NOFOLLOW_LINKS).use { it.readNBytes(limit + 1) }
+                .also { require(it.size in 1..limit) }
+        }
+
+        fun read(selected: Path): Original {
+            val root = selected.toAbsolutePath().normalize()
+            require(root.toRealPath() == root && Files.isDirectory(root, NOFOLLOW_LINKS))
+            val raw = bytes(root.resolve("sources.zip"), 128 * 1024)
+            val receipt = bytes(root.resolve("receipt.json"), 2048).decodeToString(throwOnInvalidSequence = true)
+            val app = if (Files.isDirectory(root.resolve("app"), NOFOLLOW_LINKS)) "app" else "lib/app"
+            val descriptor = bytes(root.resolve(app).resolve("calculation.txt"), 512).decodeToString(throwOnInvalidSequence = true)
+            val data = mutableMapOf<String, String>()
+            ZipInputStream(raw.inputStream()).use { archive ->
+                while (true) {
+                    val entry = archive.nextEntry ?: break
+                    require(!entry.isDirectory && entry.name !in data && data.size < 16)
+                    val block = archive.readNBytes(16385)
+                    require(block.size in 1..16384)
+                    data[entry.name] = block.decodeToString(throwOnInvalidSequence = true)
+                }
+            }
+            require(data["calculation.txt"] == descriptor && data["receipt.json"] == receipt)
+            val proof = JSONObject(receipt)
+            val id = proof.getString("id")
+            require(java.util.UUID.fromString(id).toString() == id)
+            val lines = descriptor.trimEnd().lines()
+            val names = lines.drop(1)
+            require(names.size in 3..4 && names.distinctBy { it.lowercase() }.size == names.size &&
+                names.all { namePattern.matches(it) })
+            val examples = data.getValue("examples.txt").trimEnd().lines().map {
+                requireNotNull(Example.parse(it, names.size))
+            }
+            val count = proof.getInt("control")
+            require(examples.size in 1..15 && count in 1..16-examples.size &&
+                examples.distinctBy { it.inputs }.size == examples.size)
+            val formula = Formula.all(names.size).single { f -> examples.all(f::agrees) }
+            require(lines.first() == formula.id)
+            val parent = if (proof.has("parent")) proof.getString("parent") else null
+            require(parent == null || parent.matches(Regex("[a-f0-9]{64}")))
+            val verified = VerifiedCalculation(names, formula, examples, count, parent)
+            val expected = Delivery.files(verified, id)
+            require(expected.keys == data.keys)
+            require(expected.all { (key, value) ->
+                if (key == "receipt.json") JSONObject(value).similar(proof) else value == data[key]
+            })
+            return Original(root, proof.getString("revision"), verified, MessageDigest.getInstance("SHA-256").digest(raw))
+        }
+    }
+}
+
+internal class Reproduce(val original: Original, val failure: Example) : WindowOrder<Boolean> {
+    override val component = "WindowsCalculatorOriginal"
+    private val formula = original.state.formula
+    override fun wire(): String {
+        val x = failure.inputs.joinToString(",", "[", "]")
+        return """["CALC1","${formula.id}",[$x]]"""
+    }
+
+    override fun checked(reply: String): Boolean {
+        val old = com.uroboros.calculator.calculate(formula.id, failure.inputs)
+        check(old == formula.value(failure.inputs) && old != failure.expected && reply == "CALC1 $old")
+        return true
+    }
+}
+
+/** At most two actual probes here, even if a future policy allows more. One confirmation, no retries. */
+internal class CalculatorRun(
+    private val candidate: ConfirmedOrder<VerifiedCalculation>,
+    private val previous: ConfirmedOrder<Boolean>? = null, val original: Original? = null,
+    private val clock: () -> Long = System::nanoTime
+) {
+    private val created = clock()
+    private var used = false
+    init { require((previous == null) == (original == null)) }
+
+    @Synchronized fun execute(process: ChainProcess): VerifiedCalculation {
+        check(!used)
+        used = true
+        fun gate() {
+            process.ensureActive()
+            original?.unchanged()
+            check(clock() - created < TimeUnit.MINUTES.toNanos(5))
+        }
+        val deadline = created + TimeUnit.MINUTES.toNanos(5)
+        gate()
+        if (previous != null) {
+            check(process.execute(previous, deadline))
+            gate()
+        }
+        val checked = process.execute(candidate, deadline)
+        gate()
+        return checked
+    }
+}
+
+internal fun repairSample(snapshot: Original): CalculatorDialogue.Reply {
+    val chat = CalculatorDialogue()
+    chat.repair(snapshot)
+    check("раньше было 19" in chat.receive("6 2 8 1 = 22")!!.text)
+    check(chat.receive("Подтверждаю")!!.permit == null)
+    check(chat.receive("Ошибка в примере")!!.permit == null)
+    check("не проявилась" in chat.receive("6 2 8 1 = 19")!!.text)
+    chat.receive("6 2 8 1 = 22")
+    check(chat.receive("Отмена")!!.permit == null && !chat.active)
+    chat.repair(snapshot)
+    chat.receive("6 2 8 1 = 22")
+    check("контрольный" in chat.receive("Условие изменилось")!!.text)
+    check(chat.receive("7 4 0 3 = 21")!!.permit == null)
+    check("Ремонт копии" in chat.receive("")!!.text)
+    val selected = checkNotNull(chat.receive("Подтверждаю"))
+    check(selected.permit != null && selected.before != null && !chat.active)
+    return selected
+}
+
+internal fun checkRepair(folder: Path, parent: Path) {
+    val source = Original.read(folder)
+    val run = repairSample(source).run()
+    val worker = ChainProcess()
+    val result = run.execute(worker)
+    check(runCatching { run.execute(worker) }.isFailure)
+    check(result.formula.value(listOf(6, 2, 8, 1)) == 22)
+    check(result.parent == source.revision)
+    val copy = Delivery.save(result, Files.createDirectory(parent.resolve("repair")), worker, source)
+    val checked = Original.read(copy)
+    check(checked.state.parent == source.revision && source.revision != checked.revision)
+    check(checked.state.formula.value(listOf(17, 5, 3, 4)) == 83)
+    source.unchanged()
+    // Refuse to place a repair in the original, or accept a stale receipt.
+    check(runCatching { Delivery.save(result, source.folder, ChainProcess(), source) }.isFailure)
+    val receipt = copy.resolve("receipt.json")
+    val saved = Files.readAllBytes(receipt)
+    try {
+        Files.writeString(receipt, "{}")
+        check(runCatching { checked.unchanged() }.isFailure)
+    } finally {
+        Files.write(receipt, saved)
+    }
+    checked.unchanged()
+    source.unchanged()
+}

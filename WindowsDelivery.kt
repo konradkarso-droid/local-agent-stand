@@ -25,7 +25,7 @@ internal object Delivery {
         return HexFormat.of().formatHex(hash.digest())
     }
 
-    private fun sourceArchive(folder: Path, verified: VerifiedCalculation, key: String) {
+    fun files(verified: VerifiedCalculation, key: String): Map<String, String> {
         val f = verified.formula
         val files = f.files().toMutableMap()
         files["examples.txt"] = verified.examples.joinToString("\n") { it.line() } + "\n"
@@ -35,6 +35,7 @@ internal object Delivery {
             .put("status", "passed").put("revision", revision)
             .put("open", verified.examples.size).put("control", verified.controlCount)
             .put("checked", "compiled-kotlin+isolated-calc1")
+        verified.parent?.let { receipt.put("parent", it) }
         files["receipt.json"] = receipt.toString(2)
         files["OfflineCalculator.kt"] = checkNotNull(javaClass.getResourceAsStream("/OfflineCalculator.kt"))
             .bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -57,6 +58,11 @@ internal object Delivery {
             kotlinc OfflineCalculator.kt CompiledRule.kt -include-runtime -d window.jar
             java -jar window.jar
         """.trimIndent()
+        return files
+    }
+
+    private fun sourceArchive(folder: Path, verified: VerifiedCalculation, key: String) {
+        val files = files(verified, key)
         ZipOutputStream(Files.newOutputStream(folder.resolve("sources.zip"), CREATE_NEW)).use { zip ->
             for ((path, text) in files) {
                 zip.putNextEntry(ZipEntry(path))
@@ -69,9 +75,11 @@ internal object Delivery {
         Files.writeString(folder.resolve(app).resolve("calculation.txt"), files.getValue("calculation.txt"), CREATE_NEW)
     }
 
-    fun save(verified: VerifiedCalculation, selected: Path, worker: ChainProcess): Path {
+    fun save(verified: VerifiedCalculation, selected: Path, worker: ChainProcess, original: Original? = null): Path {
         val parent = selected.toAbsolutePath().normalize()
         require(Files.isDirectory(parent) && parent.toRealPath() == parent && !Files.isSymbolicLink(parent))
+        require(verified.parent == original?.revision)
+        if (original != null) require(!parent.startsWith(original.folder))
         val key = UUID.randomUUID().toString()
         val target = parent.resolve("Calculator-" + key.take(8))
         val request = ActionRequest(ActionType.FILE_WRITE, "WindowsCalculator",
@@ -79,6 +87,7 @@ internal object Delivery {
             taskSessionId = key)
         fun checkWrite() {
             worker.ensureActive()
+            original?.unchanged()
             check(ActionGate.evaluate(request).result == GateResult.ALLOW)
         }
         checkWrite()

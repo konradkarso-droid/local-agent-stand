@@ -152,7 +152,11 @@ internal class ChainProcess {
         return root
     }
 
-    fun <T> execute(confirmed: ConfirmedOrder<T>): T {
+    fun <T> execute(confirmed: ConfirmedOrder<T>, deadline: Long? = null): T {
+        fun remaining(): Long {
+            val perProcess = TimeUnit.SECONDS.toNanos(35)
+            return if (deadline == null) perProcess else minOf(perProcess, deadline - System.nanoTime())
+        }
         val root = try {
             verifiedImage()
         } catch (e: Exception) {
@@ -160,7 +164,7 @@ internal class ChainProcess {
         }
         val payload: String
         val proc = synchronized(this) {
-            check(!cancelled)
+            check(!cancelled && remaining() > 0)
             payload = confirmed.consume()
             ProcessBuilder(root.resolve("runtime/python.exe").toString(), "-I", "-B", "-S",
                 root.resolve("portable/broker.py").toString(), "--run")
@@ -169,7 +173,7 @@ internal class ChainProcess {
         }
         try {
             proc.outputStream.use { it.write(payload.toByteArray(Charsets.US_ASCII)) }
-            check(proc.waitFor(35, TimeUnit.SECONDS) && proc.exitValue() == 0 && !cancelled)
+            check(proc.waitFor(remaining(), TimeUnit.NANOSECONDS) && proc.exitValue() == 0 && !cancelled)
             val bytes = proc.inputStream.use { it.readNBytes(257) }
             require(bytes.size in 1..256)
             return confirmed.order.checked(bytes.toString(Charsets.US_ASCII).removeSuffix("\n").removeSuffix("\r"))
