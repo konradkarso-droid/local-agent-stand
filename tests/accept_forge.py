@@ -131,6 +131,18 @@ class TerminalTest(unittest.TestCase):
             self.assertIn(str(new), receipt)
             self.assertNotIn("Передаю Кузнице", receipt)
             self.assertEqual(archives(), seen)
+            if member == "kotlin/Main.kt":
+                code, result = dialogue(folder, [
+                    ("Что сделать?", "Исправь калькулятор"),
+                    ("Введи номер заказа", new.parent.name),
+                    ("На каких входах", "8 2 4 1 = 21"),
+                ])
+                self.assertEqual(code, 0)
+                self.assertIn("19, ожидается 21", result)
+                self.assertIn("Python · add, calculate, multiply, subtract", result)
+                self.assertIn("Kotlin · add, calculate, multiply, subtract", result)
+                self.assertNotIn("Передаю Кузнице", result)
+                self.assertEqual(archives(), seen)
         self.assertEqual(before, {f.name: f.read_bytes() for f in folder.iterdir()})
 
 

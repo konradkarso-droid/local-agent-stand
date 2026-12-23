@@ -42,7 +42,7 @@ private fun direction(text: String): String {
     if (!fix && verb !in setOf("создай", "сделай", "напиши", "построй", "собери")) return "ask"
     if ("и" in subject || "без" in subject || "пример" in subject) return "ask"
     val name = subject.firstOrNull()
-    if (name == "калькулятор" && !fix) return "program"
+    if (name == "калькулятор") return if (fix) "review" else "program"
     if ((name == "функцию" && subject.drop(1).any { it.startsWith("строк") }) ||
         (name == "строковую" && subject.getOrNull(1) == "функцию")) return if (fix) "repair" else "build"
     return "ask"
@@ -66,7 +66,7 @@ private fun route(): Boolean {
                     "Что поручить? Могу составить план приложения, собрать калькулятор или проверить строковую функцию. Опиши действие.")
                 else { send("stop"); return false }
                 "stop" -> { send("stop"); return false }
-                else -> { send("mode", "mode" to mode); return true }
+                else -> { send("mode", "mode" to mode); return mode != "review" }
             }
         }
     }
@@ -138,6 +138,7 @@ fun main(args: Array<String>) = runBlocking {
     if (args.contentEquals(arrayOf("--check"))) {
         check(direction("Сделай калькулятор стоимости заказа") == "program")
         check(direction("Исправь функцию выбора строки") == "repair")
+        check(direction("Исправь калькулятор") == "review")
         check(direction("Не делай калькулятор") == "stop")
         check(direction("Создай приложение для заметок") == "project")
         println("ALEXANDER-1")
