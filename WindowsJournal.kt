@@ -20,25 +20,40 @@ internal class OrderJournal(private val directory: Path) {
     }
 
     // В журнал попадает только одна из известных причин, без текста ошибки и данных задания.
-    enum class StopCause(val advice: String) {
+    enum class StopCause(val advice: String, private val block: String? = null) {
         CONTROL("Контроль не сошёлся. Проверь условие и открытые примеры. Для новой проверки нужен новый контроль."),
         IMAGE("Не удалось сверить Песочницу. Проверь комплект файлов перед новым заказом."),
         SOURCE("Не смог подтвердить исходную версию. Проверь выбранную папку и исходники."),
-        LIMIT("Время серии истекло. Сверь исходную версию перед новым планом.");
+        LIMIT("Время серии истекло. Сверь исходную версию перед новым планом."),
+        FALCON_ISOLATION("Не удалось подтвердить изоляцию или итог. Проверь комплект Песочницы.", "BLOCKED ISOLATION"),
+        FALCON_CARD("Не нашёл ровно одну GeForce RTX 3060. Проверь, видит ли Windows обе карты.", "BLOCKED CARD"),
+        FALCON_DRIVER("Не получилось проверить RTX через драйвер NVIDIA.", "BLOCKED DRIVER"),
+        FALCON_HEAT("Драйвер сообщил о тепловом ограничении. Дай карте остыть.", "BLOCKED HEAT"),
+        FALCON_TIME("Истекли две минуты, отведённые на пробу.", "BLOCKED TIME"),
+        FALCON_FILE("Файл недоступен или контрольная сумма изменилась. Проверь GGUF и сборку.", "BLOCKED FILE"),
+        FALCON_ENGINE("Не загрузил библиотеки llama.cpp. Проверь сборку и среду Visual C++ x64.", "BLOCKED ENGINE"),
+        FALCON_GPU("В Песочнице не удалось открыть RTX 3060 через CUDA.", "BLOCKED GPU"),
+        FALCON_LOAD("Движок не смог загрузить Falcon-H1. Проверь файл и свободную видеопамять.", "BLOCKED LOAD"),
+        FALCON_DECODE("Модель не завершила короткую генерацию.", "BLOCKED DECODE"),
+        FALCON_PLACEMENT("Не подтвердил выполнение основных операций модели на RTX 3060.", "BLOCKED PLACEMENT");
 
         fun fits(kind: Kind, probes: Int) = when (this) {
             CONTROL -> kind.delivery && probes == kind.probes
             SOURCE -> kind == Kind.REPAIR
             LIMIT -> kind.delivery
             IMAGE -> probes < kind.probes
+            FALCON_TIME -> kind == Kind.FALCON
+            else -> block != null && kind == Kind.FALCON && probes == 1
         }
 
         companion object {
+            fun falcon(reply: String) = values().firstOrNull { it.block == reply }
             fun from(error: Exception): StopCause? = when (error) {
                 is ControlMismatch -> CONTROL
                 is ImageMismatch -> IMAGE
                 is OriginalMismatch -> SOURCE
                 is SeriesTimeout -> LIMIT
+                is FalconStop -> error.reason
                 else -> null
             }
         }
@@ -129,8 +144,11 @@ internal class OrderJournal(private val directory: Path) {
             if (stage.event in setOf("BEGIN", "RUN", "REPRODUCED", "VERIFIED")) append("CANCEL")
         }
 
-        @Synchronized internal fun append(event: String, destination: Path? = null, cause: StopCause? = null) {
+        @Synchronized internal fun append(
+            event: String, destination: Path? = null, cause: StopCause? = null, tokens: Int? = null
+        ) {
             val next = stage.next(kind, event)
+            require(tokens == null || (kind == Kind.FALCON && event == "DONE" && tokens in 1..8))
             require(cause == null || (event == "STOP" && cause.fits(kind, next.probes)))
             require((event == "SAVING") == (destination != null))
             allow(id)
@@ -138,6 +156,7 @@ internal class OrderJournal(private val directory: Path) {
                 .put("launches", next.probes).put("time", System.currentTimeMillis())
                 .put("ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
             row.put("version", 2)
+            if (tokens != null) row.put("tokens", tokens)
             if (cause != null) row.put("cause", cause.name)
             if (destination != null) row.put("folder", destination.toString())
             val bytes = (row.toString() + "\n").toByteArray()
@@ -188,6 +207,7 @@ internal class OrderJournal(private val directory: Path) {
             val rows = lines.map { JSONObject(it) }
             val legacy = !rows.first().has("version")
             var cause: StopCause? = null
+            var tokens: Int? = null
             val kind = Kind.valueOf(rows.first().getString("kind"))
             var stage = Stage()
             var folder = ""
@@ -195,6 +215,10 @@ internal class OrderJournal(private val directory: Path) {
                 require(row.getString("id") == id && row.getString("kind") == kind.name)
                 if (legacy) require(!row.has("version")) else require(row.get("version") == 2)
                 stage = stage.next(kind, row.getString("event"), legacy)
+                if (row.has("tokens")) {
+                    require(!legacy && kind == Kind.FALCON && stage.event == "DONE")
+                    tokens = (row.get("tokens") as Int).also { require(it in 1..8) }
+                }
                 if (row.has("cause")) {
                     require(!legacy && stage.event == "STOP")
                     cause = StopCause.valueOf(row.getString("cause")).also { require(it.fits(kind, stage.probes)) }
@@ -207,7 +231,11 @@ internal class OrderJournal(private val directory: Path) {
             }
             val result = when (stage.event) {
                 "PUBLISHED" -> "Программа выдана. Папка $folder."
-                "DONE" -> if (kind == Kind.FALCON) "Генерация на RTX 3060 подтверждена." else "Расчёт проверен."
+                "DONE" -> if (kind == Kind.FALCON) {
+                    "Генерация на RTX 3060 подтверждена." +
+                        (tokens?.let { " Получено токенов — $it." } ?: "") +
+                        " Проба не оценивает диалог или суд."
+                } else "Расчёт проверен."
                 "VERIFIED" -> "Проверка пройдена. Запись программы не подтверждена. По одной квитанции сохранить её нельзя."
                 "STOP" -> {
                     val stop = when (kind) {

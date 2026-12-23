@@ -89,7 +89,7 @@ internal class OrderSteps(private val approved: ConfirmedOrder<*>, private val t
             ticket.verified(checked)
         } else {
             check(checked is Int && checked == value)
-            ticket.append("DONE")
+            ticket.append("DONE", tokens = checked.takeIf { ticket.kind == OrderJournal.Kind.FALCON })
         }
     }
 }

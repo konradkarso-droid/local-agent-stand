@@ -32,25 +32,14 @@ internal class FalconTrial(val permit: ConfirmedOrder<Int>, start: Long) {
 
     fun run(worker: ChainProcess): Int {
         check(worker.ticket?.kind == OrderJournal.Kind.FALCON)
-        check(deadline - System.nanoTime() > 0)
+        if (deadline - System.nanoTime() <= 0) throw FalconStop("BLOCKED TIME")
         return worker.execute(permit, deadline)
     }
 }
 
 internal class FalconStop(code: String) : Exception() {
-    val explanation = when (code) {
-        "BLOCKED CARD" -> "Не нашёл ровно одну GeForce RTX 3060. Проверь, видит ли Windows обе карты."
-        "BLOCKED DRIVER" -> "Не получилось проверить RTX через драйвер NVIDIA."
-        "BLOCKED HEAT" -> "Драйвер сообщил о тепловом ограничении. Дай карте остыть."
-        "BLOCKED TIME" -> "Истекли две минуты, отведённые на пробу."
-        "BLOCKED FILE" -> "Файл недоступен или контрольная сумма изменилась. Проверь GGUF и сборку."
-        "BLOCKED ENGINE" -> "Не загрузил библиотеки llama.cpp. Проверь сборку и среду Visual C++ x64."
-        "BLOCKED GPU" -> "В Песочнице не удалось открыть RTX 3060 через CUDA."
-        "BLOCKED LOAD" -> "Движок не смог загрузить Falcon-H1. Проверь файл и свободную видеопамять."
-        "BLOCKED DECODE" -> "Модель не завершила короткую генерацию."
-        "BLOCKED PLACEMENT" -> "Не подтвердил выполнение основных операций модели на RTX 3060."
-        else -> "Не смог подтвердить изоляцию или результат пробы."
-    }
+    val reason = OrderJournal.StopCause.falcon(code)
+    val explanation = reason?.advice ?: "Не смог подтвердить изоляцию или результат пробы."
 }
 
 internal fun checkFalconOrder() {
@@ -82,6 +71,43 @@ internal fun checkFalconOrder() {
         val text = book.describe(checkNotNull(worker.ticket).id)
         check("Проба остановлена" in text && "Допущено проб — 0" in text)
         check(model.sha256 !in text && model.path.toString() !in text)
+        check(FalconStop("BLOCKED TIME").explanation in text)
+
+        // Ответы исполнителя заданы для проверки протокола. Движок не запускаем.
+        val approved = order.confirm().permit
+        val ticket = book.begin(approved.kind, approved.id)
+        val steps = OrderSteps(approved, ticket)
+        steps.start(approved)
+        check(runCatching { ticket.append("DONE", tokens = 9) }.isFailure)
+        check(runCatching { ticket.append("STOP", tokens = 4) }.isFailure)
+        steps.complete(steps.verify(approved, "FALCON1 RTX3060 6"))
+        val reopened = OrderJournal(dir)
+        val report = reopened.describe(approved.id)
+        check("RTX 3060" in report && "токенов — 6" in report && "Вызовов модели — 1" in report)
+        val path = dir.resolve("${approved.id}.jsonl")
+        val raw = java.nio.file.Files.readString(path)
+        check(model.sha256 !in raw && model.path.toString() !in raw && "Once upon" !in raw)
+        java.nio.file.Files.writeString(path, raw.replace("\"tokens\":6", "\"tokens\":0"))
+        check("неизвестен" in reopened.describe(approved.id))
+
+        for (code in listOf("CARD", "DRIVER", "HEAT", "TIME", "FILE", "ENGINE", "GPU",
+                "LOAD", "DECODE", "PLACEMENT", "ISOLATION", "лишний текст")) {
+            val stop = FalconStop("BLOCKED $code")
+            val entry = book.begin(OrderJournal.Kind.FALCON)
+            entry.append("RUN")
+            entry.append("STOP", cause = OrderJournal.StopCause.from(stop))
+            val recovered = reopened.describe(entry.id)
+            check("не подтверждено" in recovered && "Получено токенов" !in recovered)
+            if (code == "лишний текст") {
+                check(stop.reason == null && code !in recovered)
+                check(code !in java.nio.file.Files.readString(dir.resolve("${entry.id}.jsonl")))
+            } else check(stop.reason != null && stop.explanation in recovered)
+        }
+        val calculation = book.begin(OrderJournal.Kind.CHAIN)
+        calculation.append("RUN")
+        check(runCatching { calculation.append("STOP", cause = FalconStop("BLOCKED GPU").reason) }.isFailure)
+        check(runCatching { calculation.append("DONE", tokens = 1) }.isFailure)
+        calculation.append("CANCEL")
     } finally {
         java.nio.file.Files.list(dir).use { files -> files.forEach { java.nio.file.Files.delete(it) } }
         java.nio.file.Files.delete(dir)
