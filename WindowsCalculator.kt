@@ -53,12 +53,14 @@ internal data class VerifiedCalculation(
 internal val namePattern = Regex("""[\p{L}][\p{L}0-9_]{0,23}""")
 
 internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTime) {
-    private enum class Phase { IDLE, NAMES, OPEN, QUESTION, CONTROL, CONFIRM, ERROR, CONFLICT }
+    private enum class Phase { IDLE, NAMES, OPEN, QUESTION, EDIT, CONTROL, CONFIRM, ERROR, CONFLICT }
     private var phase = Phase.IDLE
     private var names = emptyList<String>()
     private val examples = mutableListOf<Example>()
     private val controls = mutableListOf<Example>()
     private var question = emptyList<Int>()
+    private var boards: CalculatorBoards? = null
+    private var editing = -1
     private var selected: Formula? = null
     private var planned = 0L
     private var source: Original? = null
@@ -88,6 +90,8 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         failure = null
         examples.clear()
         controls.clear()
+        boards = null
+        editing = -1
         selected = null
         question = emptyList()
     }
@@ -158,10 +162,45 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
                 else "Проверяю исходное расхождение и новую версию в Песочнице…",
                 ConfirmedOrder.fromDialog(order, before), before, original)
         }
+        if (phase == Phase.EDIT) return edit(text)
         if (phase == Phase.QUESTION) {
-            val expected = text.toIntOrNull() ?: return Reply("Нужен целый ответ для ${question.joinToString(" ")} или «Отмена».")
-            examples.add(Example(question, expected))
-            return search()
+            val current = checkNotNull(boards)
+            val index = correction.matchEntire(text.lowercase())?.groupValues?.get(1)
+            if (index != null) {
+                val number = index.toIntOrNull()
+                if (number == null || number !in 1..examples.size || !editable(number - 1, current))
+                    return Reply("Выбери номер доступного примера. " + choices(current))
+                editing = number - 1
+                phase = Phase.EDIT
+                val prompt = when {
+                    source != null && editing < current.initialSize ->
+                        "Напиши «Ввести заново», чтобы заново указать ошибку в исходной версии."
+                    editing < current.initialSize -> "Введи исправленный ответ или всю строку с ответом через =."
+                    else -> "Введи исправленный ответ для этих входов."
+                }
+                return Reply("Строка №$number была такой — ${examples[editing].line()}. $prompt " +
+                    "Последующие уточнения пересмотрим. «Назад» вернёт к вопросу без изменений.")
+            }
+            if (text.lowercase() in setOf("примеры", "покажи примеры")) return Reply(choices(current))
+            val expected = text.toIntOrNull() ?: return Reply(questionText(current))
+            val answer = Example(question, expected)
+            val next = current.answer(answer)
+            if (next.rules.isEmpty()) {
+                // Возвращаемся к последнему согласованному снимку. Прежние
+                // ответы не удаляем, даже если нашлась единственная спорная строка.
+                val suspect = examples.indices.reversed().firstOrNull { i ->
+                    editable(i, current) && CalculatorBoards.start(
+                        names.size, examples.filterIndexed { k, _ -> k != i } + answer
+                    ).rules.isNotEmpty()
+                }
+                val suggestion = suspect?.let { i ->
+                    " Можно перепроверить №${i + 1} (${examples[i].line()}). Для этого напиши «Исправить ${i + 1}»."
+                } ?: " Чтобы изменить прежнюю строку, напиши «Примеры»."
+                return Reply("Этот ответ исключает все варианты. Вернулся к вопросу. " +
+                    questionText(current) + suggestion)
+            }
+            examples.add(answer)
+            return search(next)
         }
         val open = phase == Phase.OPEN
         val rows = if (open) examples else controls
@@ -178,14 +217,64 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         return Reply("Принял. Ещё пример или пустая строка для продолжения.")
     }
 
-    private fun search(): Reply {
-        val candidates = Formula.all(names.size).filter { rule -> examples.all(rule::agrees) }
+    private val correction = Regex("""(?:исправь|исправить|измени|изменить)(?: пример| строку)?\s+№?([0-9]+)""")
+
+    // В ремонте старые строки принадлежат оригиналу. Менять их можно
+    // только через существующий вопрос об изменении условия.
+    private fun editable(i: Int, state: CalculatorBoards) =
+        source == null || i >= state.initialSize || examples[i] == failure
+
+    private fun choices(state: CalculatorBoards): String {
+        val indices = examples.indices.filter { editable(it, state) }
+        return indices.joinToString("\n") { "№${it + 1} — ${examples[it].line()}" } +
+            "\nНапиши «Исправить ${indices.first() + 1}» с нужным номером или ответь на вопрос. " + questionText(state)
+    }
+
+    private fun questionText(state: CalculatorBoards) =
+        "Осталось формул — ${state.rules.size}. Какой ответ должен быть на входах ${question.joinToString(" ")}? Напиши число."
+
+    private fun edit(text: String): Reply {
+        val current = checkNotNull(boards)
+        if (text.lowercase() == "назад") {
+            phase = Phase.QUESTION
+            editing = -1
+            return Reply(questionText(current))
+        }
+        val initial = editing < current.initialSize
+        if (initial && source != null) {
+            if (text.lowercase() == "ввести заново") return repair(checkNotNull(source))
+            return Reply("Чтобы свериться с оригиналом, напиши «Ввести заново» или «Назад».")
+        }
+        val old = examples[editing]
+        val replacement = text.toIntOrNull()?.let { old.copy(expected = it) }
+            ?: Example.parse(text, names.size)
+            ?: return Reply("Нужен целый ответ или «Назад».")
+        if (replacement == old) return Reply("Этот ответ уже записан. Введи другой или напиши «Назад».")
+        if (!initial && replacement.inputs != old.inputs)
+            return Reply("В этом уточнении можно изменить только ответ. Входы — ${old.inputs.joinToString(" ")}.")
+        val keep = if (initial) current.initialSize else editing + 1
+        val revised = examples.take(keep).toMutableList().apply { set(editing, replacement) }
+        if (revised.distinctBy { it.inputs }.size != revised.size)
+            return Reply("Такие входы уже есть. Исправь строку или напиши «Назад».")
+        val next = if (initial) CalculatorBoards.start(names.size, revised)
+            else current.before(editing).answer(replacement)
+        if (next.rules.isEmpty()) return Reply("Эта правка исключает все варианты. Примеры сохранил. Попробуй ещё раз или напиши «Назад».")
+        examples.clear()
+        examples.addAll(revised)
+        editing = -1
+        return search(next)
+    }
+
+    private fun search(state: CalculatorBoards = CalculatorBoards.start(names.size, examples)): Reply {
+        check(state.size == examples.size && controls.isEmpty())
+        boards = state
+        val candidates = state.rules
         if (candidates.isEmpty()) return stop("Нет подходящей формулы. Проверь примеры. Пока доступны +, − и × с однократным использованием каждой величины.")
         if (candidates.size > 1) {
             if (examples.size >= 15) return stop("Осталось несколько формул. Не могу выбрать без новой подсказки.")
             question = Formula.question(candidates, names.size)
             phase = Phase.QUESTION
-            return Reply("Подходит ${candidates.size} формул. Какой ответ должен быть на входах ${question.joinToString(" ")}? Напиши только число.")
+            return Reply(questionText(state))
         }
         selected = candidates.single()
         phase = Phase.CONTROL
