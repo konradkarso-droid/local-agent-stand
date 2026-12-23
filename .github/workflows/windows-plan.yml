@@ -24,7 +24,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Проверить окно, отмену, расчёт в Песочнице и отказ при подмене файла
+      - name: Проверить диалог, Песочницу, подмену файла и отдельный Calculator.exe
         shell: pwsh
         run: |
           Remove-Item Env:KOTLIN_HOME -ErrorAction SilentlyContinue

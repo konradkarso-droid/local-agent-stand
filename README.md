@@ -1,8 +1,8 @@
 # Установочный стенд локального агента
 
 **Windows x64 без Linux.** В [окне Александра](WINDOWS.md) можно обсудить
-проект, уточнить план и отдельно проверить короткий расчёт. После согласия
-задание выполняется в [Песочнице](https://github.com/konradkarso-droid/Sandbox/tree/568d9c8ec55f17b2add72452e5a9cef63636b30a/prostranstvo/portable).
+проект, собрать отдельный Calculator.exe по примерам или проверить короткий расчёт. После согласия
+задание выполняется в [Песочнице](https://github.com/konradkarso-droid/Sandbox/tree/68afb0d55dcbc9a1c2129366d0b696cff7f656e4/prostranstvo/portable).
 В архив входят Java и частная среда обработчика. Запуск произвольных
 программ и ремонт на Windows пока недоступны.
 

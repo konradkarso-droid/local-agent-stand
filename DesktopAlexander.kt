@@ -30,7 +30,7 @@ private val token = Regex("""[\p{L}]+""")
 private val veto = Regex("""[?;:.«»"“”<>\n`]|(?<!\p{L})(?:не|нет|если|стоп|отмен\p{L}*|нельзя|или|объясни|скачай|удали|запусти|отправь|передумал)(?!\p{L})""")
 
 /** Отбираем только виды работ из D01. Это выбор следующего вопроса, без права на запуск. */
-private fun direction(text: String): String {
+internal fun direction(text: String): String {
     val line = TextFold.fold(text.trim()).trimEnd('!', '.')
     if (text.length !in 1..1600 || veto.containsMatchIn(line) || SearchIntent.hasLink(text) ||
         !CuriosityFollowUp.ownSpeech(text)) return "stop"

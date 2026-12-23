@@ -1,0 +1,208 @@
+package com.uroboros.will.tasks
+
+import java.util.concurrent.TimeUnit
+
+/** Hidden answers never go to the rule search, the worker, or the receipt. */
+internal class ControlMismatch : Exception()
+
+internal class CalculatorOrder(
+    val labels: List<String>, val formula: Formula, val examples: List<Example>,
+    private val controls: List<Example>
+) : WindowOrder<VerifiedCalculation> {
+    override val component = "WindowsCalculator"
+    val count get() = controls.size
+    private val rows = examples + controls
+
+    init {
+        require(labels.size in 3..4 && labels.distinct().size == labels.size)
+        require(labels.all { namePattern.matches(it) })
+        require(formula in Formula.all(labels.size))
+        require(examples.isNotEmpty() && controls.isNotEmpty() && rows.size <= 16)
+        require(rows.all { it.inputs.size == labels.size && it.inputs.all { n -> n in -100..100 } })
+        require(rows.distinctBy { it.inputs }.size == rows.size)
+    }
+
+    override fun wire(): String {
+        val batch = rows.joinToString(",") { it.inputs.joinToString(",", "[", "]") }
+        return """["CALC1","${formula.id}",[$batch]]"""
+    }
+
+    override fun checked(reply: String): VerifiedCalculation {
+        val predictions = rows.map {
+            val compiled = com.uroboros.calculator.calculate(formula.id, it.inputs)
+            check(compiled == formula.value(it.inputs))
+            compiled
+        }
+        check(reply == predictions.joinToString(" ", "CALC1 "))
+        if (rows.any { !formula.agrees(it) }) throw ControlMismatch()
+        return VerifiedCalculation(labels, formula, examples, count)
+    }
+}
+
+internal data class VerifiedCalculation(
+    val labels: List<String>, val formula: Formula, val examples: List<Example>, val controlCount: Int
+)
+
+private val namePattern = Regex("""[\p{L}][\p{L}0-9_]{0,23}""")
+
+internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTime) {
+    private enum class Phase { IDLE, NAMES, OPEN, QUESTION, CONTROL, CONFIRM }
+    private var phase = Phase.IDLE
+    private var names = emptyList<String>()
+    private val examples = mutableListOf<Example>()
+    private val controls = mutableListOf<Example>()
+    private var question = emptyList<Int>()
+    private var selected: Formula? = null
+    private var planned = 0L
+    val active get() = phase != Phase.IDLE
+    val awaitingRows get() = phase == Phase.OPEN || phase == Phase.CONTROL
+    data class Reply(val text: String, val permit: ConfirmedOrder<VerifiedCalculation>? = null)
+
+    fun clear() {
+        phase = Phase.IDLE
+        names = emptyList()
+        examples.clear()
+        controls.clear()
+        selected = null
+        question = emptyList()
+    }
+
+    private fun stop(message: String): Reply {
+        clear()
+        return Reply(message)
+    }
+
+    fun receive(text: String): Reply? {
+        if (!active) {
+            if (direction(text) != "program") return null
+            phase = Phase.NAMES
+            return Reply("Какие величины участвуют? Назови три или четыре через пробел. Например, цена количество доставка скидка.")
+        }
+        if (text.lowercase().trimEnd('.', '!') in setOf("отмена", "отмени", "нет", "стоп", "не надо"))
+            return stop("Заказ отменён. Ничего не запускал.")
+        if (text.length > 1600 || text.any { it.isISOControl() }) return stop("План снят. Нужна одна реплика.")
+        if (phase == Phase.NAMES) {
+            val labels = text.split(Regex("""[ ,]+"""))
+            if (labels.size !in 3..4 || labels.any { !namePattern.matches(it) } ||
+                labels.distinctBy { it.lowercase() }.size != labels.size)
+                return Reply("Нужны три или четыре разных коротких названия без пробелов.")
+            names = labels
+            phase = Phase.OPEN
+            val example = if (labels.size == 3) "12 3 5 = 41" else "12 3 5 2 = 39"
+            return Reply("Дай примеры в порядке ${names.joinToString(", ")}. Входы от −100 до 100, целые. " +
+                "По одному на строку, например $example. В конце нажми Enter на пустой строке.")
+        }
+        if (phase == Phase.CONFIRM) {
+            if (text.lowercase() != "подтверждаю" || clock() - planned >= TimeUnit.MINUTES.toNanos(5))
+                return stop("План снят. Расчёт не запускал.")
+            val order = CalculatorOrder(names, checkNotNull(selected), examples.toList(), controls.toList())
+            clear()
+            return Reply("Проверяю формулу и контроль в Песочнице…", ConfirmedOrder.fromDialog(order))
+        }
+        if (phase == Phase.QUESTION) {
+            val expected = text.toIntOrNull() ?: return Reply("Нужен целый ответ для ${question.joinToString(" ")} или «Отмена».")
+            examples.add(Example(question, expected))
+            return search()
+        }
+        val open = phase == Phase.OPEN
+        val rows = if (open) examples else controls
+        if (text.isEmpty() || text.lowercase() == "готово") {
+            if (rows.isEmpty()) return Reply("Нужен хотя бы один пример в этой группе.")
+            return if (open) search() else plan()
+        }
+        val row = Example.parse(text, names.size)
+            ?: return Reply("Нужны ${names.size} целых входа от −100 до 100, знак = и целый ответ.")
+        if ((examples + controls).any { it.inputs == row.inputs })
+            return Reply("Такие входы уже были. Дай другой пример или отмени заказ.")
+        rows.add(row)
+        if (examples.size + controls.size == if (open) 15 else 16) return if (open) search() else plan()
+        return Reply("Принял. Ещё пример или пустая строка для продолжения.")
+    }
+
+    private fun search(): Reply {
+        val candidates = Formula.all(names.size).filter { rule -> examples.all(rule::agrees) }
+        if (candidates.isEmpty()) return stop("Нет подходящей формулы. Проверь примеры. Пока доступны +, − и × с однократным использованием каждой величины.")
+        if (candidates.size > 1) {
+            if (examples.size >= 15) return stop("Осталось несколько формул. Не могу выбрать без новой подсказки.")
+            question = Formula.question(candidates, names.size)
+            phase = Phase.QUESTION
+            return Reply("Подходит ${candidates.size} формул. Какой ответ должен быть на входах ${question.joinToString(" ")}? Напиши только число.")
+        }
+        selected = candidates.single()
+        phase = Phase.CONTROL
+        return Reply("Две доски согласовали одну формулу. Дай отдельный контрольный пример с новыми входами. " +
+            "Использую его только для проверки. Затем отправь пустую строку.")
+    }
+
+    private fun plan(): Reply {
+        phase = Phase.CONFIRM
+        planned = clock()
+        return Reply("План калькулятора\n${checkNotNull(selected).format(names)}\n" +
+            "Открытых примеров — ${examples.size}, контрольных — ${controls.size}. " +
+            "Одна короткая проверка формулы без модели. Температура неизвестна. " +
+            "Если результаты совпадут, предложу сохранить программу. " +
+            "Напиши «Подтверждаю» в течение пяти минут или «Отмена».")
+    }
+}
+
+internal fun sampleCalculator(target: Int = 84): ConfirmedOrder<VerifiedCalculation> {
+    val chat = CalculatorDialogue()
+    check(chat.receive("Не делай калькулятор") == null)
+    for (line in listOf("Сделай мне калькулятор стоимости заказа", "цена количество доставка скидка",
+            "12 3 5 2 = 39", "6 2 8 1 = 19", "7 4 0 3 = 25", "")) {
+        check(checkNotNull(chat.receive(line)).permit == null)
+    }
+    check("уже были" in chat.receive("12 3 5 2 = 39")!!.text)
+    check(chat.receive("17 5 3 4 = $target")!!.permit == null)
+    val plan = checkNotNull(chat.receive(""))
+    check("План калькулятора" in plan.text && "цена * количество" in plan.text && plan.permit == null)
+    val permit = checkNotNull(chat.receive("Подтверждаю")?.permit)
+    check(!chat.active && chat.receive("Подтверждаю") == null)
+    return permit
+}
+
+internal fun checkCalculator() {
+    val sample = sampleCalculator()
+    check(sample.consume() == """["CALC1","ab*c+d-",[[12,3,5,2],[6,2,8,1],[7,4,0,3],[17,5,3,4]]]""")
+    check(runCatching { sample.consume() }.isFailure)
+    check(runCatching { sample.order.checked("CALC1 39 19 25") }.isFailure)
+    check(runCatching { sample.order.checked("CALC1 39 19 25 85") }.isFailure)
+    val expected = "CALC1 39 19 25 84"
+    check(sample.order.checked(expected).controlCount == 1)
+    val wrong = sampleCalculator(85)
+    check(wrong.order.wire() == sample.order.wire())
+    check(runCatching { wrong.order.checked(expected) }.exceptionOrNull() is ControlMismatch)
+    for (n in 3..4) {
+        val rules = Formula.all(n)
+        check(rules.size == if (n == 3) 26 else 266)
+        for (f in rules) {
+            for (bits in 0 until (1 shl n)) {
+                val x = List(n) { (bits shr it) and 1 }
+                check(f.agrees(Example(x, com.uroboros.calculator.calculate(f.id, x))))
+                check(!f.agrees(Example(x, Int.MIN_VALUE)))
+            }
+        }
+    }
+    var now = 0L
+    val chat = CalculatorDialogue { now }
+    fun begin() {
+        chat.receive("Сделай калькулятор")
+        chat.receive("цена количество доставка скидка")
+        check("Нужны" in chat.receive("101 1 1 1 = 1")!!.text)
+        chat.receive("12 3 5 2 = 39")
+        val q = checkNotNull(chat.receive(""))
+        check("формул" in q.text)
+        val xs = q.text.substringAfter("входах ").substringBefore("?").split(" ").map { it.toInt() }
+        val value = xs[0] * xs[1] + xs[2] - xs[3]
+        check("контрольный" in chat.receive(value.toString())!!.text)
+        chat.receive("17 5 3 4 = 84")
+        check("План" in chat.receive("")!!.text)
+    }
+    begin()
+    check(chat.receive("Отмена")!!.permit == null && !chat.active)
+    begin()
+    now += TimeUnit.MINUTES.toNanos(5)
+    check(chat.receive("Подтверждаю")!!.permit == null && !chat.active)
+    begin()
+    check(chat.receive("да")!!.permit == null && !chat.active)
+}
