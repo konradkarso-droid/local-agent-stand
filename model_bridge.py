@@ -57,11 +57,7 @@ def normalize(request):
     return wire
 
 
-def make_handler(token, ask, calls, journal, *, origin="local-chat"):
-    # Источник задаёт точка входа. Присланный текст не выбирает автора записи.
-    if origin not in ("local-chat", "helene"):
-        raise ValueError("Неизвестный вход текстового моста")
-
+def make_handler(token, ask, calls, journal):
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
             super().setup()
@@ -123,8 +119,8 @@ def make_handler(token, ask, calls, journal, *, origin="local-chat"):
             print(f"Запрос к GGUF. Осталось вызовов: {calls}.", flush=True)
             key = "chatcmpl-" + secrets.token_hex(12)
             with journal.transaction() as db:
-                db.execute("INSERT INTO journal VALUES (?, ?, ?, 'running', NULL)",
-                           (key, origin, hashlib.sha256(wire).hexdigest()))
+                db.execute("INSERT INTO journal VALUES (?, 'local-chat', ?, 'running', NULL)",
+                           (key, hashlib.sha256(wire).hexdigest()))
             limit = json.loads(wire)["max_tokens"]
             started = time.monotonic_ns()
 
@@ -186,7 +182,7 @@ def sandbox_command(boundary, model, worker):
     return argv
 
 
-def main(*, origin="local-chat"):
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("link", help="Публичная ссылка Hugging Face, использованная при загрузке GGUF")
     parser.add_argument("--port", type=int, default=8765)
@@ -233,7 +229,7 @@ def main(*, origin="local-chat"):
             key = secrets.token_urlsafe(24)
             journal = Journal(start.STATE / "journal.sqlite3")
             server = resources.enter_context(HTTPServer(("127.0.0.1", args.port),
-                                                         make_handler(key, link.ask, args.calls, journal, origin=origin)))
+                                                         make_handler(key, link.ask, args.calls, journal)))
             print(f"Адрес OpenAI Chat: http://127.0.0.1:{args.port}/v1\n"
                   f"Модель: {MODEL_ID}\nКлюч: {key}\nОстановить: Ctrl+C", flush=True)
             if args.phone_bind:

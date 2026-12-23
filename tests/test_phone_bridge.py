@@ -12,7 +12,7 @@ import unittest
 from urllib.request import Request, urlopen
 import uuid
 
-from helene_bridge import MODEL_ID, make_handler
+from model_bridge import MODEL_ID, make_handler
 from journal import Journal
 from phone_bridge import Jobs, start_phone
 
@@ -133,31 +133,31 @@ class PhonePilotTest(unittest.TestCase):
             self.assertEqual(jobs.submit(job), (200, {"state": "failed", "text": None}))
             self.assertEqual(jobs.journal.receipt(job["id"]), {"state": "failed", "text": None})
 
-    def test_phone_receipt_reads_helene_entry_from_shared_journal(self):
+    def test_phone_receipt_reads_bridge_entry_from_shared_journal(self):
         def ask(wire, _):
             return b'{"content":"summary","finish_reason":"stop"}'
 
         with TemporaryDirectory() as directory, ExitStack() as resources:
             root = Path(directory)
-            helene = resources.enter_context(HTTPServer(
+            bridge = resources.enter_context(HTTPServer(
                 ("127.0.0.1", 0), make_handler("key", ask, 1, Journal(root / "journal.sqlite3"))))
-            thread = Thread(target=helene.serve_forever, daemon=True)
+            thread = Thread(target=bridge.serve_forever, daemon=True)
             thread.start()
             resources.callback(thread.join)
-            resources.callback(helene.shutdown)
+            resources.callback(bridge.shutdown)
             out = StringIO()
             with redirect_stdout(out):
                 start_phone(resources, "127.0.0.1", 0, root, ask, 1)
             addr, _pin, token = [line.split(": ", 1)[1] for line in out.getvalue().splitlines()]
             port = int(addr.rsplit(":", 1)[1])
             payload = {"model": MODEL_ID, "messages": [{"role": "user", "content": "Поручение"}]}
-            request = Request(f"http://127.0.0.1:{helene.server_port}/v1/chat/completions",
+            request = Request(f"http://127.0.0.1:{bridge.server_port}/v1/chat/completions",
                               json.dumps(payload).encode(), {"Authorization": "Bearer key"})
             with urlopen(request, timeout=3) as reply:
                 chat = json.loads(reply.read())
             with Journal(root / "journal.sqlite3").transaction() as db:
                 row = db.execute("SELECT origin FROM journal WHERE id=?", (chat["id"],)).fetchone()
-            self.assertEqual(row, ("helene",))
+            self.assertEqual(row, ("local-chat",))
             context = ssl.create_default_context(cafile=root / "phone" / "cert.pem")
             context.check_hostname = False
             connection = http.client.HTTPSConnection("127.0.0.1", port, timeout=3, context=context)
