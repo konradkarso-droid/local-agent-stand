@@ -85,8 +85,19 @@
 [helene]: https://github.com/josephsteuerjr/praxis/releases/tag/v3.0.0
 [mobile]: https://github.com/konradkarso-droid/agent-mobile/tree/4a1dacf102b963702e1ffbcdd529bf41d209a6d2
 
-Проверки для разработчика после `python3 start.py --prepare`:
+## Проверки стенда
+
+[Проверка стенда](.github/workflows/stand.yml) запускается при открытии и обновлении
+PR, при отправке в `main` и вручную из Actions. Для подготовки нужен доступ к
+публичному репозиторию Sandbox. Тесты проверяют установочный патч, получение
+метаданных, текстовый мост, журнал и обмен с телефоном. Вместо модели отвечает
+тестовый обработчик. Веса, ключи провайдеров и права на запись в репозиторий
+не требуются. Проверку изоляции на конкретном ПК выполняют отдельно через
+`python3 start.py --check-host`.
+
+Повторить на Linux x86-64 с Python 3.11 или новее можно из корня проекта.
 
 ```bash
+python3 start.py --prepare
 PYTHONPATH=.stand/Sandbox/prostranstvo python3 -m unittest discover -s tests -v
 ```
