@@ -81,6 +81,7 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--prepare", action="store_true", help="подготовить закреплённый код Sandbox")
     modes.add_argument("--check-host", action="store_true", help="проверить зависимости и изоляцию без модели")
+    modes.add_argument("--receipt", metavar="ID", help="прочитать квитанцию заказа без повторного запуска")
     modes.add_argument("--forge", action="store_true", help="подготовить Кузницу и начать диалог")
     modes.add_argument("--prepare-forge", action="store_true", help="подготовить Кузницу без заказа")
     modes.add_argument("--check-forge", action="store_true", help="проверить компоненты Кузницы без скачивания")
@@ -88,6 +89,9 @@ def main():
     args = parser.parse_args()
 
     try:
+        if args.receipt is not None:
+            import receipt
+            return receipt.show(STATE, args.receipt)
         if sys.platform != "linux" or platform.machine() != "x86_64":
             raise RuntimeError("Этот установочный комплект рассчитан на Linux x86-64.")
         if sys.version_info < (3, 11):

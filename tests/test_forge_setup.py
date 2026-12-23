@@ -24,6 +24,7 @@ class ForgeSetupTest(unittest.TestCase):
         self.output = io.StringIO()
         self.enterContext(patch("sys.stdout", self.output))
         self.enterContext(patch("sys.stderr", self.output))
+        self.temperature = self.enterContext(patch("desktop_session.temperature", return_value="WARNING"))
         self.env = dict(JAVA_HOME="/usr/lib/jvm/test", KOTLIN_HOME="/opt/kotlin")
 
     def build(self):
@@ -101,6 +102,7 @@ class ForgeSetupTest(unittest.TestCase):
         self.enterContext(patch.object(forge, "jdk", return_value=Path(self.env["JAVA_HOME"])))
         self.enterContext(patch.object(forge, "compiler", return_value=Path(self.env["KOTLIN_HOME"])))
         self.enterContext(patch.object(forge, "environment", return_value=self.env))
+        self.core = self.enterContext(patch("core_setup.prepare", return_value=self.state / "core"))
         self.exec = self.enterContext(patch("os.execve"))
         return self.enterContext(patch.object(forge, "isolation"))
 
@@ -108,6 +110,7 @@ class ForgeSetupTest(unittest.TestCase):
         self.host().side_effect = RuntimeError("Невозможно создать изоляцию")
         self.assertEqual(forge.launch(install=True, chat=True), 2)
         self.exec.assert_not_called()
+        self.core.assert_not_called()
         self.assertIn("Изоляция Bubblewrap · недоступно", self.output.getvalue())
 
     def test_prepare_and_check_never_start_chat(self):
@@ -130,5 +133,23 @@ class ForgeSetupTest(unittest.TestCase):
         self.exec.assert_called_once()
         executable, argv, env = self.exec.call_args.args
         self.assertEqual(argv[:5], [executable, "-I", "-B", "-S", "-c"])
-        self.assertEqual(argv[-2:], [str(self.root / forge.DESKTOP), str(start.ROOT)])
+        self.assertEqual(argv[-3:], [str(self.root / forge.DESKTOP), str(start.ROOT), str(self.state / "core")])
         self.assertEqual(env, self.env)
+
+    def test_core_missing_diagnosed_before_optional_consent(self):
+        self.host()
+        self.core.side_effect = RuntimeError("Причина сбоя")
+        self.assertEqual(forge.launch(install=False, chat=False), 2)
+        self.exec.assert_not_called()
+        with patch("sys.stdin.isatty", return_value=True), patch("sys.stderr.isatty", return_value=True):
+            forge.launch(install=True, chat=True)
+        self.assertIn("Причина сбоя", self.output.getvalue())
+        self.assertEqual(self.exec.call_args.args[1][-1], "")
+
+    def test_hot_device_does_not_build_or_download(self):
+        self.host()
+        self.temperature.return_value = "CRITICAL"
+        self.assertEqual(forge.launch(install=True, chat=True), 2)
+        start.prepare.assert_not_called()
+        self.core.assert_not_called()
+        self.exec.assert_not_called()

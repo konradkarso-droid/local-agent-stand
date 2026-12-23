@@ -7,6 +7,7 @@ from pathlib import Path
 import pty
 import select
 import sqlite3
+import subprocess
 import sys
 import time
 import unittest
@@ -78,6 +79,25 @@ class TerminalTest(unittest.TestCase):
         ]
         archives = lambda: set(STATE.glob("alexander-*/result.zip"))
         seen = archives()
+        core, = STATE.glob("alexander-core-*/alexander.jar")
+        saved = core.with_suffix(".missing")
+        core.rename(saved)
+        try:
+            code, result = dialogue(folder, [("Открыть отдельный диалог", "Отмена")])
+            self.assertEqual(code, 1)
+            self.assertNotIn("Что сделать?", result)
+            code, result = dialogue(folder, [("Открыть отдельный диалог", "Да"),
+                                             *calculator, ("Продолжить?", "Отмена")])
+            self.assertEqual(code, 1)
+            self.assertIn("Я выполню это так", result)
+            self.assertEqual(archives(), seen)
+        finally:
+            saved.rename(core)
+        code, result = dialogue(folder, [("Что сделать?", "Создай приложение для заметок"),
+                                         ("Приведи один пример", "Отмена")])
+        self.assertEqual(code, 1)
+        self.assertIn("Черновик проекта", result)
+        self.assertNotIn("Передаю Кузнице", result)
         code, result = dialogue(folder, calculator + [("Продолжить?", "Отмена")])
         self.assertEqual(code, 1)
         self.assertIn("Архив не выдан", result)
@@ -98,6 +118,19 @@ class TerminalTest(unittest.TestCase):
             with sqlite3.connect(STATE / "journal.sqlite3") as db:
                 row = db.execute("SELECT status FROM journal WHERE id=?", (new.parent.name,)).fetchone()
                 self.assertEqual(row, ("passed",))
+                steps = db.execute("""SELECT decision,grant_id,outcome,write_decision FROM alexander_steps
+                                      WHERE order_id=? ORDER BY step""", (new.parent.name,)).fetchall()
+                self.assertEqual(len(steps), 2 if member == "repair.txt" else 1)
+                self.assertTrue(all(step[0] == "admit" for step in steps))
+                self.assertEqual(len({step[1] for step in steps}), len(steps))
+                self.assertEqual(steps[-1][2:], ("passed", "ALLOW"))
+                if len(steps) == 2:
+                    self.assertEqual(steps[0][2:], ("stopped", "NONE"))
+            receipt = subprocess.check_output([sys.executable, "-B", str(ROOT / "start.py"),
+                                               "--receipt", new.parent.name], cwd=folder, text=True)
+            self.assertIn(str(new), receipt)
+            self.assertNotIn("Передаю Кузнице", receipt)
+            self.assertEqual(archives(), seen)
         self.assertEqual(before, {f.name: f.read_bytes() for f in folder.iterdir()})
 
 

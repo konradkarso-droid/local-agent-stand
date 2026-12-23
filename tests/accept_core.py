@@ -1,0 +1,107 @@
+"""Живое ядро и журнал. Ответы исполнителя заданы тестом, запуск исполнителя проверяет accept_forge."""
+from contextlib import closing
+import os
+import shutil
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import core_setup
+import desktop_session as desktop
+import forge_setup
+from journal import Journal
+
+
+KEY = "alexander-" + "0" * 32
+ONE = dict(total=1, python=1, kotlin=1)
+
+
+class CoreTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("KOTLIN_HOME", str(forge_setup.compiler(False)))
+        os.environ.setdefault("JAVA_HOME", str(forge_setup.jdk()))
+        cls.folder = core_setup.prepare(False, os.environ)
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.db = Journal(Path(folder.name) / "journal.sqlite3")
+        with self.db.transaction() as cx:
+            cx.execute("INSERT INTO journal VALUES (?, 'alexander','hash','running',NULL)", (KEY,))
+        self.guard = Mock(return_value=True, zone="WARNING")
+        self.core = self.enterContext(closing(desktop.Coordinator(self.folder, self.guard)))
+        self.assertEqual(self.core.exchange(), dict(op="ready"))
+
+    def route(self, text="Сделай калькулятор"):
+        self.assertTrue(self.core.discuss(lambda _: text, print))
+
+    def test_d01_disconnected_sandbox_has_no_archive(self):
+        # Временный стенд с настоящим журналом, но без исполняющего компонента.
+        # Ни обращения к модели, ни построения фиктивного успешного отчёта.
+        root = self.db.path.parent
+        source = desktop.start.STATE / ("forge-" + core_setup.REVISION)
+        sys.path.insert(0, str(source / forge_setup.DESKTOP))
+        self.addCleanup(sys.path.pop, 0)
+        import alexander_session
+        shutil.copyfile(desktop.start.ROOT / "journal.py", root / "journal.py")
+        self.route()
+        answers = iter(["цена количество доставка скидка", "12 3 5 2 = 39",
+                        "6 2 8 1 = 19", "7 4 0 3 = 25", "", "17 5 3 4 = 84", "", "Подтверждаю"])
+        result = alexander_session.session(root, root, lambda _: next(answers), self.guard,
+                                           lambda _: None, coordinator=self.core)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(list(root.rglob("result.zip")), [])
+        db = Journal(root / ".stand/journal.sqlite3")
+        with db.transaction() as cx:
+            self.assertEqual(cx.execute("SELECT outcome,write_decision FROM alexander_steps").fetchone(),
+                             ("blocked", "NONE"))
+
+    def test_project_questions_do_not_start_order(self):
+        answer = self.core.exchange(dict(op="turn", text="Создай приложение для заметок"))
+        self.assertEqual(answer["op"], "question")
+        self.assertIn("Черновик проекта", answer["message"])
+        self.assertIsNone(self.core.pending)
+
+    def test_no_negative_request(self):
+        self.assertFalse(self.core.discuss(lambda _: "Не делай калькулятор", print))
+        self.assertIsNone(self.core.mode)
+
+    def test_critical_veto(self):
+        self.route()
+        self.guard.zone = "CRITICAL"
+        self.assertFalse(self.core.admit(self.db, KEY, "a"*64, 0, 1, 1))
+
+    def test_fake_success_does_not_authorize_archive(self):
+        self.route()
+        self.assertTrue(self.core.admit(self.db, KEY, "a"*64, 0, 1, 1))
+        self.assertFalse(self.core.verify("passed", ONE, dict(ONE, python=0)))
+
+    def test_repair_uses_new_grant_and_verifies_new_counts(self):
+        self.route("Исправь функцию выбора строки")
+        self.assertEqual(self.core.mode, "repair")
+        self.assertTrue(self.core.admit(self.db, KEY, "a"*64, 0, 1, 1))
+        self.assertTrue(self.core.verify("stopped", None, None))
+        self.assertTrue(self.core.admit(self.db, KEY, "b"*64, 1, 2, 1))
+        self.assertTrue(self.core.verify("passed", dict(total=2, python=2, kotlin=2), ONE))
+        with self.db.transaction() as cx:
+            rows = cx.execute("SELECT grant_id,outcome,write_decision FROM alexander_steps ORDER BY step").fetchall()
+        self.assertNotEqual(rows[0][0], rows[1][0])
+        self.assertEqual([r[1:] for r in rows], [("stopped", "NONE"), ("passed", "ALLOW")])
+
+    def test_broken_pipe_never_verifies(self):
+        self.route("Напиши строковую функцию")
+        self.assertTrue(self.core.admit(self.db, KEY, "a"*64, 0, 1, 1))
+        self.core.process.kill()
+        self.core.process.wait()
+        with self.assertRaises((BrokenPipeError, EOFError)):
+            self.core.verify("passed", ONE, ONE)
+        with self.db.transaction() as cx:
+            self.assertEqual(cx.execute("SELECT outcome FROM alexander_steps").fetchone(), (None,))
+
+
+if __name__ == "__main__":
+    unittest.main()
