@@ -63,10 +63,10 @@ def verify_build(root, env):
         raise RuntimeError("Изменилась сборка Кузницы или путь к её инструментам.")
 
 
-def checkout(src, revision, selected):
+def checkout(src, revision, selected, *, repo=REPO):
     src.mkdir()
     start.git(src, "init", "-q")
-    start.git(src, "fetch", "-q", "--depth=1", REPO, revision)
+    start.git(src, "fetch", "-q", "--depth=1", repo, revision)
     if start.git(src, "rev-parse", "FETCH_HEAD", capture=True).strip() != revision:
         raise RuntimeError("Git вернул другую версию исходников.")
     start.git(src, "-c", "core.autocrlf=false", "checkout", "-q", "FETCH_HEAD", "--", *selected)
