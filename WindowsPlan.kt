@@ -2,12 +2,14 @@ package com.uroboros.will.tasks
 
 import com.uroboros.will.forge.ApplicationPlan
 import java.awt.*
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
 import javax.swing.*
 import javax.swing.border.EmptyBorder
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.StyleConstants
 
-/** Чат планирования. У окна нет пути к выполнению, сети и содержимому чужих файлов. */
+/** Планирование проекта отдельно от разового согласия на целочисленный расчёт. */
 private class Planning {
     private val session = ForgeDialogue()
     private var detail = false
@@ -60,6 +62,8 @@ private class Window : JPanel(BorderLayout(0, 16)) {
     val reset = JButton("Новая задача")
     private val status = JLabel()
     private val planning = Planning()
+    private val chain = ChainDialog()
+    private var active: ChainProcess? = null
 
     init {
         background = paper
@@ -67,7 +71,7 @@ private class Window : JPanel(BorderLayout(0, 16)) {
         preferredSize = Dimension(790, 650)
         val top = JPanel(BorderLayout(20, 0)).apply { isOpaque = false }
         top.add(JLabel("Александр").apply { font = font(26, true); foreground = ink }, BorderLayout.WEST)
-        top.add(JLabel("КУЗНИЦА   /   ПЛАН").apply { font = font(13, true); foreground = teal })
+        top.add(JLabel("КУЗНИЦА").apply { font = font(13, true); foreground = teal })
         top.add(reset, BorderLayout.EAST)
         add(top, BorderLayout.NORTH)
         log.isEditable = false
@@ -93,7 +97,7 @@ private class Window : JPanel(BorderLayout(0, 16)) {
         reset.font = font(14)
         row.add(send, BorderLayout.EAST)
         bottom.add(row)
-        bottom.add(JLabel("Локальный диалог без модели. Запуск программ отключён. История живёт до закрытия окна.")
+        bottom.add(JLabel("Расчёты без модели. История остаётся в этом окне до его закрытия.")
             .apply { foreground = muted; font = font(13) }, BorderLayout.SOUTH)
         add(bottom, BorderLayout.SOUTH)
         field.addActionListener { submit() }
@@ -117,29 +121,90 @@ private class Window : JPanel(BorderLayout(0, 16)) {
         log.caretPosition = offset
     }
 
-    private fun startOver() {
+    fun cancel() {
+        active?.cancel()
+        active = null
+        chain.clear()
         planning.clear()
+    }
+
+    private fun startOver() {
+        cancel()
+        reset.text = "Новая задача"
+        send.isEnabled = true
+        field.isEnabled = true
         log.text = ""
         field.text = ""
         status.text = "Опиши задачу"
-        write("Александр", "Какое приложение ты хочешь сделать? Я помогу уточнить условия и составить план проверки.\n\n" +
-            "Например, напиши «Создай приложение для заметок на компьютере».")
+        write("Александр", "Помогу составить план приложения или проверить короткий расчёт.\n\n" +
+            "«Создай приложение для заметок на компьютере»\n" +
+            "«Умножь число на три, затем прибавь пять»\n\n" +
+            "Перед расчётом покажу план и спрошу разрешение.")
         field.requestFocusInWindow()
     }
 
+    private fun calculate(order: ConfirmedChain) {
+        val worker = ChainProcess()
+        active = worker
+        field.isEnabled = false
+        send.isEnabled = false
+        reset.text = "Остановить"
+        status.text = "Песочница проверяет расчёт"
+        object : SwingWorker<Int, Unit>() {
+            override fun doInBackground() = worker.execute(order)
+            override fun done() {
+                if (active !== worker) return
+                active = null
+                val message = try {
+                    val result = get()
+                    "Получилось $result. Моя проверка и Песочница дали одинаковый ответ."
+                } catch (e: java.util.concurrent.ExecutionException) {
+                    if (e.cause is ImageMismatch)
+                        "Файлы Песочницы не прошли сверку. Расчёт не запускал. Распакуй проверенную сборку в новую папку."
+                    else "Не удалось подтвердить защиту или результат. Расчёт остановлен. Повтора не будет."
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    "Расчёт прерван."
+                }
+                write("Александр", message)
+                status.text = "Опиши задачу"
+                reset.text = "Новая задача"
+                field.isEnabled = true
+                send.isEnabled = true
+                field.requestFocusInWindow()
+            }
+        }.execute()
+    }
+
     private fun submit() {
+        if (active != null) return
         val text = field.text.trim()
         if (text.isEmpty()) return
         field.text = ""
         write("Вы", text.take(1600))
-        val answer = planning.turn(text)
-        write("Александр", answer)
-        status.text = if (planning.waiting) "Уточни условие или напиши «Отмена»" else "Опиши задачу"
+        val next = if (planning.waiting) null else chain.receive(text)
+        write("Александр", next?.text ?: planning.turn(text))
+        next?.confirmed?.let {
+            calculate(it)
+            return
+        }
+        status.text = if (planning.waiting || chain.active) "Уточни условие или напиши «Отмена»" else "Опиши задачу"
         field.requestFocusInWindow()
     }
 }
 
 private fun smokeTest() {
+    var now = 0L
+    val trial = ChainDialog { now }
+    trial.receive("Удвой число")
+    trial.receive("7")
+    now = java.util.concurrent.TimeUnit.MINUTES.toNanos(5)
+    check(trial.receive("Подтверждаю")?.confirmed == null)
+    trial.receive("Удвой число")
+    trial.receive("7")
+    val single = checkNotNull(trial.receive("Подтверждаю")?.confirmed)
+    check(single.consume() == """["INT1",7,[["MULTIPLY",2]]]""")
+    check(runCatching { single.consume() }.isFailure)
     val panel = Window()
     panel.field.text = "Создай приложение для заметок на компьютере"
     panel.field.postActionEvent()
@@ -158,6 +223,16 @@ private fun smokeTest() {
     panel.field.text = "Подтверждаю"
     panel.send.doClick()
     check("Пока я могу составить план" in panel.log.text)
+    panel.field.text = "Умножь число на три, затем прибавь пять"
+    panel.send.doClick()
+    check("С какого целого" in panel.log.text)
+    panel.field.text = "7"
+    panel.send.doClick()
+    check("План для числа 7" in panel.log.text)
+    panel.field.text = "Отмена"
+    panel.send.doClick()
+    check("Расчёт отменён" in panel.log.text)
+    panel.reset.doClick()
     val canvas = java.awt.image.BufferedImage(790, 650, java.awt.image.BufferedImage.TYPE_INT_RGB)
     panel.setSize(790, 650)
     fun layout(c: Container) {
@@ -178,11 +253,35 @@ fun main(args: Array<String>) {
         SwingUtilities.invokeAndWait { smokeTest() }
         return
     }
+    if (args.contentEquals(arrayOf("--check-chain"))) {
+        val dialog = ChainDialog()
+        check(dialog.receive("Не умножай на три") == null)
+        check(dialog.receive("Умножь число на три, затем прибавь пять")!!.confirmed == null)
+        check(dialog.receive("7")!!.confirmed == null)
+        check(dialog.receive("да")!!.confirmed == null)
+        check(!dialog.active)
+        dialog.receive("Умножь число на три, затем прибавь пять")
+        dialog.receive("7")
+        val plan = checkNotNull(dialog.receive("Подтверждаю")?.confirmed)
+        check(!dialog.active && dialog.receive("Подтверждаю") == null)
+        check(runCatching { plan.order.checked("INT1 25") }.isFailure)
+        try {
+            check(ChainProcess().execute(plan) == 26)
+        } catch (e: ImageMismatch) {
+            kotlin.system.exitProcess(3)
+        } catch (e: Exception) {
+            kotlin.system.exitProcess(2)
+        }
+        return
+    }
     require(args.isEmpty())
     SwingUtilities.invokeLater {
         val window = JFrame("Александр · Кузница")
         val content = Window()
         window.defaultCloseOperation = JFrame.EXIT_ON_CLOSE
+        window.addWindowListener(object : WindowAdapter() {
+            override fun windowClosing(event: WindowEvent) = content.cancel()
+        })
         window.contentPane = content
         window.minimumSize = Dimension(680, 460)
         window.pack()

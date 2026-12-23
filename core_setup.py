@@ -57,7 +57,7 @@ def assemble(src, out, env, *, planner=False):
         home = env["KOTLIN_HOME"]
         command = ["java", "-Xmx3g", "-Dfile.encoding=UTF-8", "-cp", str(Path(home) / "lib/*"),
                    "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", home, "-nowarn",
-                   "-cp", cp, "-d", classes, "@" + str(args), start.ROOT / entry]
+                   "-cp", cp, "-d", classes, "@" + str(args), start.ROOT / entry, start.ROOT / "WindowsChain.kt"]
     subprocess.run(command, cwd=src, env=env, check=True, timeout=600)
     subprocess.run(["jar", "--create", "--file", out / "alexander.jar", "-C", classes, "."],
                    cwd=src, env=env, check=True, timeout=90)
