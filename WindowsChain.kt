@@ -10,7 +10,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /** Only the parsed value object crosses the process boundary. */
-internal sealed interface WindowOrder<out T> {
+internal sealed interface WindowOrder<out T : Any> {
     val component: String
     fun wire(): String
     fun checked(reply: String): T
@@ -35,9 +35,9 @@ internal class ChainOrder(val chain: IntChain, val input: Int) : WindowOrder<Int
 
 private val PROCESS = ActionType.EXTERNAL_PROCESS
 
-internal class ConfirmedOrder<out T> private constructor(val order: WindowOrder<T>, private val grant: TaskAuthorization) {
+internal class ConfirmedOrder<out T : Any> private constructor(val order: WindowOrder<T>, private val grant: TaskAuthorization) {
     companion object {
-        fun <T> fromDialog(order: WindowOrder<T>): ConfirmedOrder<T> {
+        fun <T : Any> fromDialog(order: WindowOrder<T>): ConfirmedOrder<T> {
             val session = UUID.randomUUID().toString() + "/" + order.wire()
             val grant = TaskAuthorization.grantedByHuman(PROCESS, order.component, session, "local-window",
                 lifetimeMs = TimeUnit.MINUTES.toMillis(5))
@@ -103,31 +103,78 @@ internal class ChainDialog(private val clock: () -> Long = System::nanoTime) {
 }
 
 internal class ImageMismatch(cause: Exception) : Exception(cause)
+internal class JournalFailure(cause: Exception) : Exception(cause)
 
 /** No shell or commands from the dialogue. The shipped JAR pins the private runtime and worker. */
-internal class ChainProcess {
+internal class ChainProcess(
+    private val cycle: WindowCycle = WindowCycle(),
+    continuation: OrderJournal.Ticket? = null
+) {
+    @Volatile var ticket: OrderJournal.Ticket? = continuation
+        private set
+    @Volatile var journalWarning = false
+        private set
+    @Volatile var saving = false
+        private set
+
+    fun <T> recorded(book: OrderJournal, kind: OrderJournal.Kind, action: () -> T): T {
+        check(ticket == null)
+        ensureActive()
+        val entry = try { book.begin(kind) } catch (e: Exception) { throw JournalFailure(e) }
+        ticket = entry
+        try {
+            ensureActive()
+            val result = action()
+            synchronized(this) {
+                ensureActive()
+                entry.append(if (kind == OrderJournal.Kind.CHAIN) "DONE" else "VERIFIED")
+            }
+            return result
+        } catch (e: Exception) {
+            finish(if (cancelled) "CANCEL" else "STOP")
+            throw e
+        }
+    }
+
+    private fun finish(event: String) {
+        try {
+            if (event == "CANCEL") ticket?.cancelIfPending() else ticket?.append(event)
+        } catch (_: Exception) {
+            journalWarning = true
+        }
+    }
+
     @Volatile private var running: Process? = null
     @Volatile private var cancelled = false
 
     private var published = false
 
-    fun ensureActive() = check(!cancelled)
+    fun ensureActive() {
+        check(!cancelled)
+        cycle.checkActive()
+    }
 
-    @Synchronized fun publish(write: () -> Unit) {
+    @Synchronized fun publish(target: Path, write: () -> Unit) {
         ensureActive()
         check(!published)
+        ticket?.append("SAVING", target)
+        saving = true
+        ensureActive()
         write()
         published = true
+        // The folder already exists. A journal error must never suggest another delivery.
+        finish("PUBLISHED")
     }
 
     @Synchronized fun cancel(): Boolean {
         if (published) return false
         cancelled = true
         running?.destroyForcibly()
+        finish("CANCEL")
         return true
     }
 
-    private fun verifiedImage(): Path {
+    private fun verifiedImage(checkpoint: () -> Unit): Path {
         require(System.getProperty("os.name").startsWith("Windows"))
         val jar = Path.of(javaClass.protectionDomain.codeSource.location.toURI()).toRealPath()
         val root = jar.parent.resolve("sandbox")
@@ -138,6 +185,7 @@ internal class ChainProcess {
         val actual = mutableSetOf<String>()
         Files.walk(root).use { paths ->
             paths.forEach { path ->
+                checkpoint()
                 require(!Files.isSymbolicLink(path) && path.toRealPath() == path)
                 if (!Files.isDirectory(path)) {
                     val relative = root.relativize(path).toString().replace('\\', '/')
@@ -152,20 +200,30 @@ internal class ChainProcess {
         return root
     }
 
-    fun <T> execute(confirmed: ConfirmedOrder<T>, deadline: Long? = null): T {
+    fun <T : Any> execute(confirmed: ConfirmedOrder<T>, deadline: Long? = null): T =
+        cycle.once({ runWorker(confirmed, deadline) }) { reply ->
+            ensureActive()
+            confirmed.order.checked(reply)
+        }
+
+    private fun runWorker(confirmed: ConfirmedOrder<*>, deadline: Long?): String {
         fun remaining(): Long {
             val perProcess = TimeUnit.SECONDS.toNanos(35)
             return if (deadline == null) perProcess else minOf(perProcess, deadline - System.nanoTime())
         }
         val root = try {
-            verifiedImage()
+            verifiedImage { ensureActive(); check(remaining() > 0) }
         } catch (e: Exception) {
             throw ImageMismatch(e)
         }
         val payload: String
         val proc = synchronized(this) {
-            check(!cancelled && remaining() > 0)
+            ensureActive()
+            check(remaining() > 0)
             payload = confirmed.consume()
+            ticket?.append("RUN")
+            ensureActive()
+            check(remaining() > 0)
             ProcessBuilder(root.resolve("runtime/python.exe").toString(), "-I", "-B", "-S",
                 root.resolve("portable/broker.py").toString(), "--run")
                 .directory(root.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -173,10 +231,17 @@ internal class ChainProcess {
         }
         try {
             proc.outputStream.use { it.write(payload.toByteArray(Charsets.US_ASCII)) }
-            check(proc.waitFor(remaining(), TimeUnit.NANOSECONDS) && proc.exitValue() == 0 && !cancelled)
+            val limit = System.nanoTime() + remaining()
+            while (true) {
+                ensureActive()
+                val left = limit - System.nanoTime()
+                check(left > 0)
+                if (proc.waitFor(minOf(left, TimeUnit.MILLISECONDS.toNanos(200)), TimeUnit.NANOSECONDS)) break
+            }
+            check(proc.exitValue() == 0 && !cancelled)
             val bytes = proc.inputStream.use { it.readNBytes(257) }
             require(bytes.size in 1..256)
-            return confirmed.order.checked(bytes.toString(Charsets.US_ASCII).removeSuffix("\n").removeSuffix("\r"))
+            return bytes.toString(Charsets.US_ASCII).removeSuffix("\n").removeSuffix("\r")
         } finally {
             if (proc.isAlive) proc.destroyForcibly()
             running = null

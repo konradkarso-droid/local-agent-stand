@@ -4,6 +4,7 @@ import com.uroboros.will.forge.ApplicationPlan
 import java.awt.*
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
+import java.nio.file.Path
 import javax.swing.*
 import javax.swing.border.EmptyBorder
 import javax.swing.text.SimpleAttributeSet
@@ -55,7 +56,7 @@ private fun font(size: Int, bold: Boolean = false) =
     Font(if (System.getProperty("os.name").startsWith("Windows")) "Segoe UI" else "Dialog",
         if (bold) Font.BOLD else Font.PLAIN, size)
 
-private class Window : JPanel(BorderLayout(0, 16)) {
+private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLayout(0, 16)) {
     val log = JTextPane()
     val field = JTextField()
     val send = JButton("Отправить")
@@ -68,6 +69,19 @@ private class Window : JPanel(BorderLayout(0, 16)) {
     private var ready: VerifiedCalculation? = null
     private var original: Original? = null
     private var active: ChainProcess? = null
+    private var pendingTicket: OrderJournal.Ticket? = null
+    private var alternative: Path? = null
+
+    private fun chooseJournal(saveReceipt: Boolean): Path? {
+        val chooser = JFileChooser().apply {
+            fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+            dialogTitle = if (saveReceipt) "Журнал недоступен. Где сохранить квитанции до закрытия окна?"
+                else "Выбери папку с квитанциями Alexander-orders"
+        }
+        val confirm = if (saveReceipt) "Сохранять здесь" else "Читать здесь"
+        return if (chooser.showDialog(this, confirm) == JFileChooser.APPROVE_OPTION)
+            chooser.selectedFile.toPath() else null
+    }
 
     init {
         background = paper
@@ -89,7 +103,10 @@ private class Window : JPanel(BorderLayout(0, 16)) {
             }
             if (chooser.showDialog(this, "Создать здесь") == JFileChooser.APPROVE_OPTION) {
                 val path = chooser.selectedFile.toPath()
-                work("Готовлю папку программы", { Delivery.save(result, path, it, original) }) { directory ->
+                val source = original
+                work("Готовлю папку программы", { Delivery.save(result, path, it, source) },
+                    continuation = checkNotNull(pendingTicket)) { directory ->
+                    pendingTicket = null
                     ready = null
                     original = null
                     save.isVisible = false
@@ -122,7 +139,7 @@ private class Window : JPanel(BorderLayout(0, 16)) {
         reset.font = font(14)
         row.add(send, BorderLayout.EAST)
         bottom.add(row)
-        bottom.add(JLabel("Расчёты без модели. История остаётся в этом окне до его закрытия.")
+        bottom.add(JLabel("Без модели. Переписка остаётся в окне. Для подтверждённых заказов сохраняю квитанции.")
             .apply { foreground = muted; font = font(13) }, BorderLayout.SOUTH)
         add(bottom, BorderLayout.SOUTH)
         field.addActionListener { submit() }
@@ -148,6 +165,8 @@ private class Window : JPanel(BorderLayout(0, 16)) {
 
     fun cancel(): Boolean {
         if (active?.cancel() == false) return false
+        if (active == null) runCatching { pendingTicket?.cancelIfPending() }
+        pendingTicket = null
         active = null
         chain.clear()
         calculator.clear()
@@ -171,12 +190,19 @@ private class Window : JPanel(BorderLayout(0, 16)) {
             "«Исправь калькулятор»\n" +
             "«Создай приложение для заметок на компьютере»\n" +
             "«Умножь число на три, затем прибавь пять»\n\n" +
-            "Перед расчётом покажу план и спрошу разрешение.")
+            "Перед расчётом покажу план и спрошу разрешение. " +
+            "Чтобы узнать итог без повтора, напиши «Последний заказ» или «Квитанция» с номером.")
         field.requestFocusInWindow()
     }
 
-    private fun <T> work(title: String, run: (ChainProcess) -> T, success: (T) -> String) {
-        val worker = ChainProcess()
+    private fun <T> work(
+        title: String, run: (ChainProcess) -> T,
+        kind: OrderJournal.Kind? = null, continuation: OrderJournal.Ticket? = null,
+        protectedFolder: Path? = null,
+        success: (T) -> String
+    ) {
+        val alternativeFolder = alternative
+        val worker = ChainProcess(continuation = continuation)
         active = worker
         field.isEnabled = false
         send.isEnabled = false
@@ -184,18 +210,42 @@ private class Window : JPanel(BorderLayout(0, 16)) {
         save.isEnabled = false
         status.text = title
         object : SwingWorker<T, Unit>() {
-            override fun doInBackground() = run(worker)
+            override fun doInBackground(): T {
+                if (kind == null) return run(worker)
+                val book = try {
+                    alternativeFolder?.let { OrderJournal.selected(it, protectedFolder) } ?: journal()
+                } catch (e: Exception) { throw JournalFailure(e) }
+                return worker.recorded(book, kind) { run(worker) }
+            }
             override fun done() {
                 if (active !== worker) return
                 active = null
                 val message = try {
-                    success(get())
+                    val result = get()
+                    if (kind == OrderJournal.Kind.CREATE || kind == OrderJournal.Kind.REPAIR)
+                        pendingTicket = checkNotNull(worker.ticket)
+                    success(result)
                 } catch (e: java.util.concurrent.ExecutionException) {
-                    if (e.cause is ControlMismatch)
+                    if (e.cause is JournalFailure && kind != null && worker.ticket == null) {
+                        // Only before the first admission. Reuse the same permit and its original deadline.
+                        val fallback = chooseJournal(saveReceipt = true)
+                        if (fallback != null) {
+                            alternative = fallback
+                            work(title, run, kind, protectedFolder = protectedFolder, success = success)
+                            return
+                        }
+                        "Квитанция не создана. Расчёт не запускал. План снят."
+                    } else if (e.cause is ControlMismatch)
                         "Контроль не сошёлся. Программу не выдал. Проверь условие или начни новый заказ."
                     else if (title == "Сверяю квитанцию и исходники")
                         "Не смог подтвердить версию. Укажи целую папку Calculator-… с исходниками и квитанцией."
-                    else if (ready != null)
+                    else if (worker.saving) {
+                        pendingTicket = null
+                        ready = null
+                        original = null
+                        save.isVisible = false
+                        "Итог записи неизвестен. Проверь папку по квитанции. Повтора не будет."
+                    } else if (ready != null)
                         "Не удалось сохранить папку. Выбери другое место. Повторять расчёт не нужно."
                     else if (e.cause is ImageMismatch)
                         "Файлы Песочницы не прошли сверку. Расчёт не запускал. Распакуй проверенную сборку в новую папку."
@@ -204,7 +254,10 @@ private class Window : JPanel(BorderLayout(0, 16)) {
                     Thread.currentThread().interrupt()
                     "Расчёт прерван."
                 }
-                write("Александр", message)
+                val number = worker.ticket?.let { "\nНомер заказа — ${it.id}" }.orEmpty()
+                val warning = if (worker.journalWarning)
+                    "\nНе смог дописать квитанцию. Проверь папку вручную." else ""
+                write("Александр", message + number + warning)
                 save.isEnabled = true
                 status.text = when {
                     ready != null -> "Выбери папку или начни новую задачу"
@@ -225,7 +278,25 @@ private class Window : JPanel(BorderLayout(0, 16)) {
         if (text.isEmpty() && !calculator.awaitingRows) return
         field.text = ""
         if (text.isNotEmpty()) write("Вы", text.take(1600))
-        if (!planning.waiting && !chain.active && !calculator.active && direction(text) == "review") {
+        val idle = !planning.waiting && !chain.active && !calculator.active
+        val query = text.lowercase().trimEnd('.', '?', '!')
+        val fromFolder = query == "квитанции из папки" || query.startsWith("квитанция из папки ")
+        val byNumber = query.startsWith("квитанция ") || query.startsWith("покажи квитанцию ")
+        if (idle && (query in setOf("последний заказ", "покажи последний заказ", "последняя квитанция") ||
+                byNumber || fromFolder)) {
+            val folder = if (fromFolder) chooseJournal(saveReceipt = false) ?: return else alternative
+            work("Читаю квитанцию", {
+                try {
+                    val book = folder?.let { OrderJournal.selected(it) } ?: journal()
+                    if (byNumber)
+                        book.describe(query.substringAfterLast(' ')) else book.last()
+                } catch (_: Exception) {
+                    "Не смог прочитать квитанцию. Проверь номер и доступ к журналу. Ничего не запускал."
+                }
+            }) { it }
+            return
+        }
+        if (idle && direction(text) == "review") {
             val chooser = JFileChooser().apply {
                 fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
                 dialogTitle = "Укажи папку выданного калькулятора"
@@ -246,7 +317,9 @@ private class Window : JPanel(BorderLayout(0, 16)) {
             status.text = if (calculator.active) "Продолжи или напиши «Отмена»" else "Опиши задачу"
             if (build.permit != null) {
                 val series = build.run()
-                work("Проверяю калькулятор", { series.execute(it) }) { result ->
+                val kind = if (build.original == null) OrderJournal.Kind.CREATE else OrderJournal.Kind.REPAIR
+                work("Проверяю калькулятор", { series.execute(it) }, kind,
+                    protectedFolder = build.original?.folder) { result ->
                     original = build.original
                     ready = result
                     save.isVisible = true
@@ -261,7 +334,7 @@ private class Window : JPanel(BorderLayout(0, 16)) {
         write("Александр", next?.text ?: planning.turn(text))
         next?.confirmed?.let {
             val permit = it
-            work("Песочница проверяет расчёт", { it.execute(permit) }) { result ->
+            work("Песочница проверяет расчёт", { it.execute(permit) }, OrderJournal.Kind.CHAIN) { result ->
                 "Получилось $result. Моя проверка и Песочница дали одинаковый ответ."
             }
             return
@@ -272,6 +345,8 @@ private class Window : JPanel(BorderLayout(0, 16)) {
 }
 
 private fun smokeTest() {
+    checkWindowCycle()
+    checkJournal()
     checkCalculator()
     var now = 0L
     val trial = ChainDialog { now }
@@ -284,7 +359,7 @@ private fun smokeTest() {
     val single = checkNotNull(trial.receive("Подтверждаю")?.confirmed)
     check(single.consume() == """["INT1",7,[["MULTIPLY",2]]]""")
     check(runCatching { single.consume() }.isFailure)
-    val panel = Window()
+    val panel = Window { error("No live journal during a preview") }
     panel.field.text = "Создай приложение для заметок на компьютере"
     panel.field.postActionEvent()
     check("Черновик проекта" in panel.log.text && "Приведи один пример" in panel.log.text)
@@ -365,10 +440,15 @@ fun main(args: Array<String>) {
     if (args.size == 2 && args[0] == "--check-calculator") {
         try {
             val worker = ChainProcess()
-            val result = worker.execute(sampleCalculator(twoRows = true))
             val parent = java.nio.file.Path.of(args[1])
-            val folder = Delivery.save(result, parent, worker)
-            checkRepair(folder, parent)
+            val book = OrderJournal(parent.resolve("journal"))
+            val result = worker.recorded(book, OrderJournal.Kind.CREATE) {
+                worker.execute(sampleCalculator(twoRows = true))
+            }
+            val key = checkNotNull(worker.ticket).id
+            val folder = Delivery.save(result, parent, ChainProcess(continuation = worker.ticket))
+            check("выдана" in book.describe(key) && folder.toString() in book.describe(key))
+            checkRepair(folder, parent, book)
         } catch (e: Exception) {
             kotlin.system.exitProcess(4)
         }
@@ -377,7 +457,7 @@ fun main(args: Array<String>) {
     require(args.isEmpty())
     SwingUtilities.invokeLater {
         val window = JFrame("Александр · Кузница")
-        val content = Window()
+        val content = Window { OrderJournal.profile() }
         window.defaultCloseOperation = JFrame.EXIT_ON_CLOSE
         window.addWindowListener(object : WindowAdapter() {
             override fun windowClosing(event: WindowEvent) { content.cancel() }

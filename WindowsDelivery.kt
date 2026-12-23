@@ -80,7 +80,7 @@ internal object Delivery {
         require(Files.isDirectory(parent) && parent.toRealPath() == parent && !Files.isSymbolicLink(parent))
         require(verified.parent == original?.revision)
         if (original != null) require(!parent.startsWith(original.folder))
-        val key = UUID.randomUUID().toString()
+        val key = worker.ticket?.id ?: UUID.randomUUID().toString()
         val target = parent.resolve("Calculator-" + key.take(8))
         val request = ActionRequest(ActionType.FILE_WRITE, "WindowsCalculator",
             provenance = ActionProvenance.CODE, crossesDeviceBoundary = false, isReversible = true,
@@ -106,7 +106,7 @@ internal object Delivery {
             sourceArchive(stage, verified, key)
             if (System.getProperty("os.name").startsWith("Windows"))
                 require(Files.isRegularFile(stage.resolve("Calculator.exe")))
-            worker.publish {
+            worker.publish(target) {
                 checkWrite()
                 Files.move(stage, target)
             }

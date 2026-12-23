@@ -61,7 +61,8 @@ def assemble(src, out, env, *, planner=False, product=None):
                    "-cp", cp, "-d", classes, "@" + str(args), start.ROOT / entry,
                    start.ROOT / "DesktopAlexander.kt", start.ROOT / "WindowsChain.kt",
                    start.ROOT / "WindowsRules.kt", start.ROOT / "WindowsCalculator.kt",
-                   start.ROOT / "WindowsDelivery.kt", start.ROOT / "WindowsRepair.kt"]
+                   start.ROOT / "WindowsDelivery.kt", start.ROOT / "WindowsRepair.kt",
+                   start.ROOT / "WindowsCycle.kt", start.ROOT / "WindowsJournal.kt"]
     subprocess.run(command, cwd=src, env=env, check=True, timeout=600)
     subprocess.run(["jar", "--create", "--file", out / "alexander.jar", "-C", classes, "."],
                    cwd=src, env=env, check=True, timeout=90)

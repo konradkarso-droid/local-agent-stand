@@ -78,7 +78,8 @@ private class Product(val id: String, val names: List<String>) {
 }
 
 fun main(args: Array<String>) {
-    val test = args.contentEquals(arrayOf("--check"))
+    val repaired = args.contentEquals(arrayOf("--check-repair"))
+    val test = repaired || args.contentEquals(arrayOf("--check"))
     if (test) System.setProperty("java.awt.headless", "true")
     try {
         require(test || args.isEmpty())
@@ -94,7 +95,10 @@ fun main(args: Array<String>) {
                 val button = panel.components.filterIsInstance<JButton>().single()
                 val answer = panel.components.filterIsInstance<JLabel>().last()
                 check(fields.size == 4)
-                for ((inputs, expected) in listOf(listOf(12, 3, 5, 2) to 39, listOf(17, 5, 3, 4) to 84)) {
+                val cases = listOf(listOf(12, 3, 5, 2) to 39,
+                    listOf(6, 2, 8, 1) to (if (repaired) 22 else 19),
+                    listOf(17, 5, 3, 4) to (if (repaired) 83 else 84))
+                for ((inputs, expected) in cases) {
                     fields.zip(inputs).forEach { (field, n) -> field.text = n.toString() }
                     button.doClick()
                     check(answer.text == "Результат   $expected")
