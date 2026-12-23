@@ -102,7 +102,7 @@ class SessionTest(unittest.TestCase):
         with db.transaction() as cx:
             cx.execute("INSERT INTO journal VALUES (?, 'alexander','hash','running',NULL)", (KEY,))
         guard = Mock(return_value=True, zone="WARNING")
-        with patch("subprocess.Popen"):
+        with patch("core_setup.command", return_value=["java"]), patch("subprocess.Popen"):
             core = desktop.Coordinator(self.root, guard)
         core.exchange = Mock(side_effect=[
             dict(op="denied", turn="a", risk=8),
