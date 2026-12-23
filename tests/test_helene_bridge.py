@@ -7,7 +7,8 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from helene_bridge import MODEL_ID, make_handler, sandbox_command
+import helene_bridge
+from model_bridge import MODEL_ID, make_handler, normalize, sandbox_command
 from journal import Journal
 from app import model_sandbox
 
@@ -77,6 +78,18 @@ class BridgeTest(unittest.TestCase):
             self.request("/chat/completions", self.payload)
         self.assertEqual(error.exception.code, 429)
         self.assertEqual(len(self.seen), 1)
+
+    def test_local_client_cannot_relabel_origin_or_hide_old_receipts(self):
+        with self.journal.transaction() as db:
+            db.execute("INSERT INTO journal VALUES ('old', 'helene', 'test', 'done', 'раньше')")
+        result = json.loads(self.request("/chat/completions", {**self.payload, "origin": "phone"}))
+        with self.journal.transaction() as db:
+            row = db.execute("SELECT origin FROM journal WHERE id=?", (result["id"],)).fetchone()
+        self.assertEqual(row, ("local-chat",))
+        self.assertEqual(self.journal.receipt("old"), {"state": "done", "text": "раньше"})
+        self.assertIs(helene_bridge.normalize, normalize)
+        with self.assertRaises(ValueError):
+            make_handler("test", None, 1, self.journal, origin="phone")
 
     def test_namespace_command_has_identical_boundary(self):
         with TemporaryDirectory() as base:

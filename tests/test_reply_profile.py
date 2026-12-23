@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import unittest
 
-from helene_bridge import MODEL_ID, normalize
+from model_bridge import MODEL_ID, normalize
 from reply_profile import DESKTOP
 
 
@@ -34,7 +34,7 @@ class ProfileTest(unittest.TestCase):
 
     def test_isolated_worker_context_has_not_drifted(self):
         # В изоляцию по-прежнему монтируется только файл исполнителя.
-        module = ast.parse((Path(__file__).resolve().parents[1] / "helene_worker.py").read_text())
+        module = ast.parse((Path(__file__).resolve().parents[1] / "model_worker.py").read_text())
         contexts = [ast.literal_eval(node.value) for node in ast.walk(module)
                     if isinstance(node, ast.keyword) and node.arg == "n_ctx"]
         self.assertEqual(contexts, [DESKTOP.context])
