@@ -95,6 +95,9 @@ internal class Reproduce(val original: Original, val failure: Example) : WindowO
     }
 }
 
+internal class OriginalMismatch(cause: Exception) : Exception(cause)
+internal class SeriesTimeout : IllegalStateException()
+
 /** At most two actual probes here, even if a future policy allows more. One confirmation, no retries. */
 internal class CalculatorRun(
     val candidate: ConfirmedOrder<VerifiedCalculation>,
@@ -113,8 +116,8 @@ internal class CalculatorRun(
         used = true
         fun gate() {
             process.ensureActive()
-            original?.unchanged()
-            check(clock() - created < TimeUnit.MINUTES.toNanos(5))
+            try { original?.unchanged() } catch (e: Exception) { throw OriginalMismatch(e) }
+            if (clock() - created >= TimeUnit.MINUTES.toNanos(5)) throw SeriesTimeout()
         }
         val deadline = created + TimeUnit.MINUTES.toNanos(5)
         gate()
@@ -153,7 +156,12 @@ internal fun checkRepair(folder: Path, parent: Path, book: OrderJournal) {
     val plan = repairSample(source)
     val expired = CalculatorRun(checkNotNull(plan.permit), plan.before, source) { now }
     now = TimeUnit.MINUTES.toNanos(5)
-    check(runCatching { expired.execute(ChainProcess()) }.exceptionOrNull() is IllegalStateException)
+    val timed = ChainProcess()
+    check(runCatching {
+        timed.recorded(book, expired.candidate) { expired.execute(timed) }
+    }.exceptionOrNull() is SeriesTimeout)
+    val stopped = book.describe(expired.candidate.id)
+    check(OrderJournal.StopCause.LIMIT.advice in stopped && "Допущено проб — 0" in stopped)
     now = 0L
     check(runCatching { expired.execute(ChainProcess()) }.exceptionOrNull() is IllegalStateException)
     val run = repairSample(source).run()

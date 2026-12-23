@@ -72,6 +72,7 @@ internal class OrderSteps(private val approved: ConfirmedOrder<*>, private val t
         val checked = step.order.checked(reply)
         if (step === approved.before) {
             check(checked == true)
+            ticket.append("REPRODUCED")
             next = approved
         } else {
             check(step === approved)
