@@ -26,6 +26,17 @@ KEY = "alexander-" + "0"*32
 
 
 class ReviewTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Граф Kotlin нужен ещё до первого запуска диалога JVM. Как и в
+        # --forge, используем проверенную версию компилятора из установки.
+        java = forge_setup.jdk()
+        kotlin = forge_setup.compiler(False).resolve()
+        env = forge_setup.environment(java, kotlin)
+        context = patch.dict(os.environ, env)
+        context.start()
+        cls.addClassCleanup(context.stop)
+
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
@@ -51,8 +62,6 @@ class ReviewTest(unittest.TestCase):
             return review.review(self.state, guard, lambda _: next(values), self.output.append)
 
     def test_request_goes_through_live_alexander_and_stops_before_execution(self):
-        os.environ.setdefault("KOTLIN_HOME", str(forge_setup.compiler(False)))
-        os.environ.setdefault("JAVA_HOME", str(forge_setup.jdk()))
         core = core_setup.prepare(False, os.environ)
         answers = iter(["Исправь калькулятор", KEY, "8 2 4 1 = 21"])
         with patch.object(desktop.start, "STATE", self.state), \
@@ -64,7 +73,8 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), self.archive)
 
     def test_graph_both_languages_no_execution_or_writes(self):
-        self.assertEqual(self.request(KEY, "8 2 4 1 = 21")["status"], "reviewed")
+        result = self.request(KEY, "8 2 4 1 = 21")
+        self.assertEqual(result, {"status": "reviewed"}, self.output)
         output = "\n".join(self.output)
         self.assertIn("19, ожидается 21", output)
         self.assertIn("Kotlin · add, calculate, multiply, subtract", output)
