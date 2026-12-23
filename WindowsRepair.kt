@@ -63,7 +63,17 @@ internal class Original private constructor(
             val expected = Delivery.files(verified, id)
             require(expected.keys == data.keys)
             require(expected.all { (key, value) ->
-                if (key == "receipt.json") JSONObject(value).similar(proof) else value == data[key]
+                when (key) {
+                    "receipt.json" -> JSONObject(value).similar(proof)
+                    "OfflineCalculator.kt" -> {
+                        // Also accept the original window shipped before the repaired-EXE self-test.
+                        val window = data.getValue(key).replace("\r\n", "\n")
+                        window == value.replace("\r\n", "\n") || java.util.HexFormat.of().formatHex(
+                            MessageDigest.getInstance("SHA-256").digest(window.toByteArray())
+                        ) == "8d4935c658f52fd30c5c8aeb4a804cde46cf2972ef635b81171f7eba8dc6b182"
+                    }
+                    else -> value == data[key]
+                }
             })
             return Original(root, proof.getString("revision"), verified, MessageDigest.getInstance("SHA-256").digest(raw))
         }
@@ -134,15 +144,25 @@ internal fun repairSample(snapshot: Original): CalculatorDialogue.Reply {
     return selected
 }
 
-internal fun checkRepair(folder: Path, parent: Path) {
+internal fun checkRepair(folder: Path, parent: Path, book: OrderJournal) {
     val source = Original.read(folder)
+    var now = 0L
+    val plan = repairSample(source)
+    val expired = CalculatorRun(checkNotNull(plan.permit), plan.before, source) { now }
+    now = TimeUnit.MINUTES.toNanos(5)
+    check(runCatching { expired.execute(ChainProcess()) }.exceptionOrNull() is IllegalStateException)
+    now = 0L
+    check(runCatching { expired.execute(ChainProcess()) }.exceptionOrNull() is IllegalStateException)
     val run = repairSample(source).run()
     val worker = ChainProcess()
-    val result = run.execute(worker)
+    val result = worker.recorded(book, OrderJournal.Kind.REPAIR) { run.execute(worker) }
+    val id = checkNotNull(worker.ticket).id
     check(runCatching { run.execute(worker) }.isFailure)
     check(result.formula.value(listOf(6, 2, 8, 1)) == 22)
     check(result.parent == source.revision)
     val copy = Delivery.save(result, Files.createDirectory(parent.resolve("repair")), worker, source)
+    check("Допущено проб — 2" in book.describe(id) && copy.toString() in book.describe(id))
+    check(JSONObject(Files.readString(copy.resolve("receipt.json"))).getString("id") == id)
     val checked = Original.read(copy)
     check(checked.state.parent == source.revision && source.revision != checked.revision)
     check(checked.state.formula.value(listOf(17, 5, 3, 4)) == 83)

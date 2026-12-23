@@ -116,6 +116,10 @@ def build():
             # Move outside the stand, including spaces, and check the emitted GUI itself.
             moved = root / "Moved calculator"
             product_dir.rename(moved)
+            (copy_dir,) = (proof / "repair").glob("Calculator-*")
+            fixed = root / "Moved repaired calculator"
+            copy_dir.rename(fixed)
+            subprocess.run([fixed / "Calculator.exe", "--check-repair"], cwd=fixed, check=True, timeout=60)
             subprocess.run([moved / "Calculator.exe", "--check"], cwd=moved, check=True, timeout=60)
         target = start.STATE / "Alexander"
         package.rename(target)
