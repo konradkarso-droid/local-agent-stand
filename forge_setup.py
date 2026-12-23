@@ -34,7 +34,8 @@ def verify_sources(root, expected=None):
     value = hashlib.sha256()
     if root.is_symlink() or not root.is_dir():
         raise RuntimeError("Отсутствует каталог Кузницы.")
-    for path in sorted(root.glob("**/*")):
+    # Обход по компонентам пути с тем же регистром на Windows и Linux.
+    for path in sorted(root.glob("**/*"), key=lambda p: p.relative_to(root).parts):
         relative = path.relative_to(root)
         if path.is_symlink():
             raise RuntimeError("В установке Кузницы обнаружена ссылка.")
@@ -69,7 +70,12 @@ def checkout(src, revision, selected):
     if start.git(src, "rev-parse", "FETCH_HEAD", capture=True).strip() != revision:
         raise RuntimeError("Git вернул другую версию исходников.")
     start.git(src, "-c", "core.autocrlf=false", "checkout", "-q", "FETCH_HEAD", "--", *selected)
-    shutil.rmtree(src / ".git")
+    if os.name == "nt":
+        # В Windows pack-файлы бывают только для чтения. Служебный
+        # каталог удалит TemporaryDirectory вместе с каталогом сборки.
+        (src / ".git").rename(src.parent / "checkout.git")
+    else:
+        shutil.rmtree(src / ".git")
 
 
 def install_sources(directory, env):

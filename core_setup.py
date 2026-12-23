@@ -1,6 +1,7 @@
 """Сборка переносимых классов Александра из проверенной ревизии agent-mobile."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -31,22 +32,33 @@ def get_json(path):
     raise RuntimeError("Не удалось получить проверенную библиотеку org.json.")
 
 
-def assemble(src, out, env):
+def assemble(src, out, env, *, planner=False):
     root = src / SRC
     tools = src / "tools/brain-jvm"
-    files = [root / name for name in (tools / "must-compile.txt").read_text().splitlines()
+    files = [root / name for name in (tools / "must-compile.txt").read_text(encoding="utf-8").splitlines()
              if name and not name.startswith("#")]
     for folder in MODELS:
         files.extend(p for p in sorted((src / folder).rglob("*.kt"))
-                     if "models" in p.parts and "import android" not in p.read_text())
-    files.extend([tools / "RoomStubs.kt", start.ROOT / "DesktopAlexander.kt"])
+                     if "models" in p.parts and "import android" not in p.read_text(encoding="utf-8"))
+    entry = "WindowsPlan.kt" if planner else "DesktopAlexander.kt"
+    files.extend([tools / "RoomStubs.kt", start.ROOT / entry])
     classes = out / "classes"
     coroutines = Path(env["KOTLIN_HOME"]) / "lib/kotlinx-coroutines-core-jvm.jar"
-    cp = f"{classes}:{out / 'json.jar'}:{coroutines}"
+    cp = os.pathsep.join(map(str, (classes, out / "json.jar", coroutines)))
     subprocess.run(["javac", "-encoding", "UTF-8", "-d", classes, root / "documents/DocumentText.java"],
                    cwd=src, env=env, check=True, timeout=90)
-    subprocess.run(["kotlinc", "-J-Xmx3g", "-nowarn", "-cp", cp, "-d", classes, *files],
-                   cwd=src, env=env, check=True, timeout=600)
+    command = ["kotlinc", "-J-Xmx3g", "-nowarn", "-cp", cp, "-d", classes, *files]
+    if planner:
+        # Windows ограничивает длину командной строки. Файл аргументов
+        # читает сам JDK. В него попадают только закреплённые пути из Git.
+        args = out / "sources.args"
+        args.write_text("".join('"' + path.relative_to(src).as_posix() + '"\n'
+                                for path in files if path != start.ROOT / entry), encoding="utf-8")
+        home = env["KOTLIN_HOME"]
+        command = ["java", "-Xmx3g", "-Dfile.encoding=UTF-8", "-cp", str(Path(home) / "lib/*"),
+                   "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", home, "-nowarn",
+                   "-cp", cp, "-d", classes, "@" + str(args), start.ROOT / entry]
+    subprocess.run(command, cwd=src, env=env, check=True, timeout=600)
     subprocess.run(["jar", "--create", "--file", out / "alexander.jar", "-C", classes, "."],
                    cwd=src, env=env, check=True, timeout=90)
     shutil.rmtree(classes)
