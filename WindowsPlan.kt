@@ -312,7 +312,9 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
                     } else if (e.cause is FalconStop)
                         (e.cause as FalconStop).explanation + " Повтора не будет."
                     else if (e.cause is ControlMismatch)
-                        "Контроль не сошёлся. Программу не выдал. Проверь условие или начни новый заказ."
+                        "Программу не выдал. " + OrderJournal.StopCause.CONTROL.advice
+                    else if (e.cause is OriginalMismatch) OrderJournal.StopCause.SOURCE.advice
+                    else if (e.cause is SeriesTimeout) OrderJournal.StopCause.LIMIT.advice
                     else if (title == "Сверяю квитанцию и исходники")
                         "Не смог подтвердить версию. Укажи целую папку Calculator-… с исходниками и квитанцией."
                     else if (worker.saving) {
@@ -324,7 +326,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
                     } else if (ready != null)
                         "Не удалось сохранить папку. Выбери другое место. Повторять расчёт не нужно."
                     else if (e.cause is ImageMismatch)
-                        "Файлы Песочницы не прошли сверку. Расчёт не запускал. Распакуй проверенную сборку в новую папку."
+                        OrderJournal.StopCause.IMAGE.advice
                     else "Не удалось подтвердить защиту или результат. Расчёт остановлен. Повтора не будет."
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt()
@@ -531,7 +533,9 @@ private fun checkStudyWindow() {
         val book = OrderJournal(directory)
         val ticket = book.begin(OrderJournal.Kind.REPAIR)
         ticket.append("RUN")
-        ticket.append("STOP")
+        ticket.append("REPRODUCED")
+        ticket.append("RUN")
+        ticket.append("STOP", cause = OrderJournal.StopCause.CONTROL)
         val reads = java.util.concurrent.atomic.AtomicInteger()
         lateinit var panel: Window
         SwingUtilities.invokeAndWait { panel = Window { reads.incrementAndGet(); book } }
@@ -555,11 +559,14 @@ private fun checkStudyWindow() {
         check("292" in turn("Исследуй себя"))
         check("на связи" in turn("Ты на связи?"))
         check(reads.get() == 0)
-        check("своей инициативе" in turn("Кузница снова зависла."))
+        val initiative = turn("Кузница снова зависла.")
+        check("своей инициативе" in initiative && "Контроль не сошёлся" in initiative)
+        check("расхождение воспроизведено" in initiative)
         check("Учту" in turn("Полезно"))
         turn("Кузница опять зависла.")
         check(reads.get() == 1)
-        check(ticket.id in turn("Последний заказ"))
+        val last = turn("Последний заказ")
+        check(ticket.id in last && "Контроль не сошёлся" in last)
         check(reads.get() == 2 && java.nio.file.Files.list(directory).use { it.count() } == 1L)
     } finally {
         java.nio.file.Files.list(directory).use { files -> files.forEach { java.nio.file.Files.delete(it) } }

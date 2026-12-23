@@ -154,16 +154,16 @@ internal class ChainProcess(
             }
             return result
         } catch (e: Exception) {
-            finish(if (cancelled) "CANCEL" else "STOP")
+            if (cancelled) finish("CANCEL") else finish("STOP", OrderJournal.StopCause.from(e))
             throw e
         } finally {
             steps = null
         }
     }
 
-    private fun finish(event: String) {
+    private fun finish(event: String, cause: OrderJournal.StopCause? = null) {
         try {
-            if (event == "CANCEL") ticket?.cancelIfPending() else ticket?.append(event)
+            if (event == "CANCEL") ticket?.cancelIfPending() else ticket?.append(event, cause = cause)
         } catch (_: Exception) {
             journalWarning = true
         }
@@ -247,19 +247,24 @@ internal class ChainProcess(
             val perProcess = TimeUnit.SECONDS.toNanos(35)
             return if (deadline == null) perProcess else minOf(perProcess, deadline - System.nanoTime())
         }
+        fun checkTime() {
+            if (remaining() > 0) return
+            if (probe) throw FalconStop("BLOCKED TIME")
+            throw SeriesTimeout()
+        }
         val root = try {
-            verifiedImage { ensureActive(); check(remaining() > 0) }
+            verifiedImage { ensureActive(); checkTime() }
         } catch (e: Exception) {
-            if (probe && remaining() <= 0) throw FalconStop("BLOCKED TIME")
+            checkTime()
             throw ImageMismatch(e)
         }
         val payload: String
         val proc = synchronized(this) {
             ensureActive()
-            check(remaining() > 0)
+            checkTime()
             payload = sequence.start(confirmed)
             ensureActive()
-            check(remaining() > 0)
+            checkTime()
             ProcessBuilder(root.resolve("runtime/python.exe").toString(), "-I", "-B", "-S",
                 root.resolve("portable/broker.py").toString(), if (probe) "--falcon" else "--run")
                 .directory(root.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -271,12 +276,12 @@ internal class ChainProcess(
             while (true) {
                 ensureActive()
                 val left = limit - System.nanoTime()
-                if (probe && left <= 0) throw FalconStop("BLOCKED TIME")
+                if (left <= 0) checkTime()
                 check(left > 0)
                 if (proc.waitFor(minOf(left, TimeUnit.MILLISECONDS.toNanos(200)), TimeUnit.NANOSECONDS)) break
             }
             check(!cancelled)
-            if (probe && remaining() <= 0) throw FalconStop("BLOCKED TIME")
+            checkTime()
             val bytes = proc.inputStream.use { it.readNBytes(257) }
             require(bytes.size in 1..256)
             val reply = bytes.toString(Charsets.US_ASCII).removeSuffix("\n").removeSuffix("\r")

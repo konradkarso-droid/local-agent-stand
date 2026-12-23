@@ -19,6 +19,31 @@ internal class OrderJournal(private val directory: Path) {
         val delivery get() = this == CREATE || this == REPAIR
     }
 
+    // В журнал попадает только одна из известных причин, без текста ошибки и данных задания.
+    enum class StopCause(val advice: String) {
+        CONTROL("Контроль не сошёлся. Проверь условие и открытые примеры. Для новой проверки нужен новый контроль."),
+        IMAGE("Не удалось сверить Песочницу. Проверь комплект файлов перед новым заказом."),
+        SOURCE("Не смог подтвердить исходную версию. Проверь выбранную папку и исходники."),
+        LIMIT("Время серии истекло. Сверь исходную версию перед новым планом.");
+
+        fun fits(kind: Kind, probes: Int) = when (this) {
+            CONTROL -> kind.delivery && probes == kind.probes
+            SOURCE -> kind == Kind.REPAIR
+            LIMIT -> kind.delivery
+            IMAGE -> probes < kind.probes
+        }
+
+        companion object {
+            fun from(error: Exception): StopCause? = when (error) {
+                is ControlMismatch -> CONTROL
+                is ImageMismatch -> IMAGE
+                is OriginalMismatch -> SOURCE
+                is SeriesTimeout -> LIMIT
+                else -> null
+            }
+        }
+    }
+
     companion object {
         fun profile(): OrderJournal {
             val home = Path.of(checkNotNull(System.getenv("LOCALAPPDATA")))
@@ -65,19 +90,21 @@ internal class OrderJournal(private val directory: Path) {
     }
 
     // Validate the same sequence on write and on recovery. A broken suffix never implies success.
-    private data class Stage(val event: String = "", val probes: Int = 0) {
-        fun next(kind: Kind, step: String): Stage {
+    private data class Stage(val event: String = "", val probes: Int = 0, val reproduced: Boolean = false) {
+        fun next(kind: Kind, step: String, legacy: Boolean = false): Stage {
             check(when (step) {
                 "BEGIN" -> event == ""
-                "RUN" -> event in setOf("BEGIN", "RUN") && probes < kind.probes
+                "RUN" -> (event == "BEGIN" || event == "REPRODUCED" || (legacy && event == "RUN")) &&
+                    probes < kind.probes
+                "REPRODUCED" -> !legacy && kind == Kind.REPAIR && event == "RUN" && probes == 1
                 "DONE" -> event == "RUN" && !kind.delivery
                 "VERIFIED" -> event == "RUN" && kind.delivery && probes == kind.probes
                 "SAVING" -> event == "VERIFIED"
                 "PUBLISHED" -> event == "SAVING"
-                "STOP", "CANCEL" -> event in setOf("BEGIN", "RUN", "VERIFIED")
+                "STOP", "CANCEL" -> event in setOf("BEGIN", "RUN", "REPRODUCED", "VERIFIED")
                 else -> false
             })
-            return Stage(step, probes + if (step == "RUN") 1 else 0)
+            return Stage(step, probes + if (step == "RUN") 1 else 0, reproduced || step == "REPRODUCED")
         }
     }
 
@@ -99,16 +126,19 @@ internal class OrderJournal(private val directory: Path) {
         }
 
         @Synchronized internal fun cancelIfPending() {
-            if (stage.event in setOf("BEGIN", "RUN", "VERIFIED")) append("CANCEL")
+            if (stage.event in setOf("BEGIN", "RUN", "REPRODUCED", "VERIFIED")) append("CANCEL")
         }
 
-        @Synchronized internal fun append(event: String, destination: Path? = null) {
+        @Synchronized internal fun append(event: String, destination: Path? = null, cause: StopCause? = null) {
             val next = stage.next(kind, event)
+            require(cause == null || (event == "STOP" && cause.fits(kind, next.probes)))
             require((event == "SAVING") == (destination != null))
             allow(id)
             val row = JSONObject().put("id", id).put("kind", kind.name).put("event", event)
                 .put("launches", next.probes).put("time", System.currentTimeMillis())
                 .put("ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
+            row.put("version", 2)
+            if (cause != null) row.put("cause", cause.name)
             if (destination != null) row.put("folder", destination.toString())
             val bytes = (row.toString() + "\n").toByteArray()
             val options = if (event == "BEGIN") setOf(CREATE_NEW, READ, WRITE, NOFOLLOW_LINKS)
@@ -150,18 +180,25 @@ internal class OrderJournal(private val directory: Path) {
         val file = path(id)
         require(Files.isRegularFile(file, NOFOLLOW_LINKS))
         val bytes = Files.newInputStream(file, NOFOLLOW_LINKS).use { it.readNBytes(65537) }
-        val unknown = "Исход неизвестен. Проверь папку результата. Повторно ничего не запускал."
+        val unknown = "Исход неизвестен. Повторно ничего не запускал."
         if (bytes.size !in 1..65536 || bytes.last() != 10.toByte()) return Reading("$id\n$unknown")
         return try {
             val lines = bytes.decodeToString(throwOnInvalidSequence = true).dropLast(1).lines()
-            require(lines.size in 1..6)
+            require(lines.size in 1..7)
             val rows = lines.map { JSONObject(it) }
+            val legacy = !rows.first().has("version")
+            var cause: StopCause? = null
             val kind = Kind.valueOf(rows.first().getString("kind"))
             var stage = Stage()
             var folder = ""
             for (row in rows) {
                 require(row.getString("id") == id && row.getString("kind") == kind.name)
-                stage = stage.next(kind, row.getString("event"))
+                if (legacy) require(!row.has("version")) else require(row.get("version") == 2)
+                stage = stage.next(kind, row.getString("event"), legacy)
+                if (row.has("cause")) {
+                    require(!legacy && stage.event == "STOP")
+                    cause = StopCause.valueOf(row.getString("cause")).also { require(it.fits(kind, stage.probes)) }
+                }
                 require(row.getInt("launches") == stage.probes && row.getLong("ms") >= 0L)
                 if (stage.event == "SAVING") {
                     folder = row.getString("folder")
@@ -171,11 +208,28 @@ internal class OrderJournal(private val directory: Path) {
             val result = when (stage.event) {
                 "PUBLISHED" -> "Программа выдана. Папка $folder."
                 "DONE" -> if (kind == Kind.FALCON) "Генерация на RTX 3060 подтверждена." else "Расчёт проверен."
-                "VERIFIED" -> "Проверка пройдена. Запись программы не подтверждена."
-                "STOP" -> if (kind == Kind.FALCON) "Проба остановлена." else "Проверка остановлена. Программа не выдана."
+                "VERIFIED" -> "Проверка пройдена. Запись программы не подтверждена. По одной квитанции сохранить её нельзя."
+                "STOP" -> {
+                    val stop = when (kind) {
+                        Kind.FALCON -> "Проба остановлена."
+                        Kind.CHAIN -> "Проверка остановлена."
+                        else -> "Проверка остановлена. Программа не выдана."
+                    }
+                    val prior = if (stage.reproduced) " Исходное расхождение воспроизведено." else ""
+                    val advice = cause?.advice ?: when {
+                        stage.probes == 0 -> "Допуска к запуску в журнале нет. Проверь условия запуска."
+                        kind == Kind.FALCON -> "Проверь выбранный GGUF и доступность карты."
+                        kind == Kind.REPAIR -> "Сверь исходную папку и условия ремонта."
+                        else -> "Проверь условия задачи и доступность Песочницы."
+                    }
+                    "$stop$prior $advice"
+                }
                 "CANCEL" -> "Заказ отменён."
-                "SAVING" -> "$unknown\n$folder"
-                else -> unknown
+                "SAVING" -> "$unknown Проверь папку результата.\n$folder"
+                "REPRODUCED" -> "Исходное расхождение воспроизведено. Проверка копии не подтверждена. $unknown"
+                "RUN" -> if (stage.reproduced) "Исходное расхождение воспроизведено. Допущена проверка копии. $unknown"
+                    else "Проба допущена, подтверждения результата нет. $unknown"
+                else -> "Заказ зарегистрирован, запись о допуске к запуску отсутствует. $unknown"
             }
             val calls = when {
                 kind != Kind.FALCON || stage.probes == 0 -> "0"
@@ -200,7 +254,14 @@ internal fun checkJournal() {
         t.append("RUN")
         check("неизвестен" in OrderJournal(directory).last())
         check(runCatching { t.append("VERIFIED") }.isFailure)
+        check(runCatching { t.append("RUN") }.isFailure)
+        t.append("REPRODUCED")
+        val paused = OrderJournal(directory).describe(t.id)
+        check("расхождение воспроизведено" in paused && "копии не подтверждена" in paused)
+        check("неизвестен" in paused && !book.lastReading().known)
+        check(runCatching { t.append("REPRODUCED") }.isFailure)
         t.append("RUN")
+        check("Допущена проверка копии" in book.describe(t.id))
         check(runCatching { t.append("RUN") }.isFailure)
         t.append("VERIFIED")
         check("не подтверждена" in book.describe(t.id))
@@ -208,6 +269,19 @@ internal fun checkJournal() {
         check("неизвестен" in book.describe(t.id))
         t.append("PUBLISHED")
         check("выдана" in book.describe(t.id) && book.lastReading().known)
+        // Старую квитанцию читаем, но не приписываем ей отдельное свидетельство воспроизведения.
+        val path = directory.resolve("${t.id}.jsonl")
+        val current = Files.readString(path)
+        val rows = current.trimEnd().lines().filterNot { "REPRODUCED" in it }
+        Files.writeString(path, rows.joinToString("\n", postfix = "\n"))
+        check("неизвестен" in book.describe(t.id))
+        val legacy = rows.joinToString("\n", postfix = "\n") {
+            JSONObject(it).apply { remove("version") }.toString()
+        }
+        Files.writeString(path, legacy)
+        check("выдана" in book.describe(t.id))
+        check(Files.readString(path) == legacy)
+        Files.writeString(path, current)
         check(runCatching { t.append("RUN") }.isFailure)
         check(runCatching { book.describe("../other") }.isFailure)
         val second = book.begin(OrderJournal.Kind.CHAIN)
@@ -227,6 +301,33 @@ internal fun checkJournal() {
             chain.receive("7")
             return checkNotNull(chain.receive("Подтверждаю")?.confirmed)
         }
+        val invalid = book.begin(OrderJournal.Kind.CHAIN)
+        check(runCatching { invalid.append("REPRODUCED") }.isFailure)
+        check(runCatching { invalid.append("STOP", cause = OrderJournal.StopCause.CONTROL) }.isFailure)
+        invalid.append("CANCEL")
+        val deniedImage = confirm()
+        val rejected = ChainProcess()
+        check(runCatching {
+            rejected.recorded(book, deniedImage) { throw ImageMismatch(Exception("закрытый текст")) }
+        }.isFailure)
+        val reopened = OrderJournal(directory)
+        val reason = reopened.describe(deniedImage.id)
+        check(OrderJournal.StopCause.IMAGE.advice in reason && "закрытый текст" !in reason)
+        check("закрытый текст" !in Files.readString(directory.resolve("${deniedImage.id}.jsonl")))
+        val control = book.begin(OrderJournal.Kind.REPAIR)
+        control.append("RUN")
+        control.append("REPRODUCED")
+        control.append("RUN")
+        control.append("STOP", cause = OrderJournal.StopCause.from(ControlMismatch()))
+        val message = reopened.describe(control.id)
+        check("расхождение воспроизведено" in message && "Контроль не сошёлся" in message)
+        check("Программа не выдана." in message && "Программа выдана." !in message)
+        val interrupted = book.begin(OrderJournal.Kind.REPAIR)
+        interrupted.append("RUN")
+        interrupted.append("REPRODUCED")
+        interrupted.cancelIfPending()
+        check("отменён" in reopened.describe(interrupted.id))
+        check(runCatching { interrupted.append("RUN") }.isFailure)
         val permit = confirm()
         val worker = ChainProcess()
         // Нельзя открыть Песочницу без квитанции или подставить другой заказ с теми же данными.
