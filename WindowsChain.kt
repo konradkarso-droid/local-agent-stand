@@ -185,6 +185,14 @@ internal class ChainProcess(
         ticket?.append("SAVING", target)
         saving = true
         ensureActive()
+        try {
+            ticket?.checkSource()
+        } catch (e: OriginalMismatch) {
+            // HELD записан до вызова write. Любая ошибка самого переноса
+            // остаётся неизвестным исходом и не даёт права на вторую выдачу.
+            saving = false
+            throw e
+        }
         write()
         published = true
         // The folder already exists. A journal error must never suggest another delivery.

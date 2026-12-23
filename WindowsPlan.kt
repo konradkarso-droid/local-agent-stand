@@ -313,7 +313,10 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
                         (e.cause as FalconStop).explanation + " Повтора не будет."
                     else if (e.cause is ControlMismatch)
                         "Программу не выдал. " + OrderJournal.StopCause.CONTROL.advice
-                    else if (e.cause is OriginalMismatch) OrderJournal.StopCause.SOURCE.advice
+                    else if (e.cause is OriginalMismatch && ready != null) {
+                        "Проверенную копию оставил в этом окне. Восстанови исходную версию в прежней папке " +
+                            "и снова нажми «Сохранить программу…». Перед выдачей сверю оригинал. Расчёт повторять не буду."
+                    } else if (e.cause is OriginalMismatch) OrderJournal.StopCause.SOURCE.advice
                     else if (e.cause is SeriesTimeout) OrderJournal.StopCause.LIMIT.advice
                     else if (title == "Сверяю квитанцию и исходники")
                         "Не смог подтвердить версию. Укажи целую папку Calculator-… с исходниками и квитанцией."
