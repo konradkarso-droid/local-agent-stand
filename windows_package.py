@@ -1,4 +1,5 @@
 """Сборка автономного окна Кузницы с JDK 17. Архитектуру пакета определяет ОС сборки."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -16,8 +17,8 @@ MAIN = "com.uroboros.will.tasks.WindowsPlanKt"
 MODULES = "java.desktop,java.logging,java.management,java.naming,java.sql,jdk.charsets,jdk.unsupported"
 
 
-BOUNDARY = "68afb0d55dcbc9a1c2129366d0b696cff7f656e4"
-BOUNDARY_FILES = "d46c8ba7a254ccbc9f57afa616abd5b169a2a6d9d1a3d928a99ab886ccb0f78a"
+BOUNDARY = "f8f3e884bad83047082b1c4cc86371102e3e9c7f"
+BOUNDARY_FILES = "f7601d39527dfbc085bf5e02810f7991316252d85e3879e2047305057f7eb939"
 
 
 def catalogue(root, jar):
@@ -38,10 +39,26 @@ def sandbox(root, jar):
     forge.checkout(src, BOUNDARY, ("LICENSE", "NOTICE", "prostranstvo/portable"), repo=start.UPSTREAM)
     forge.verify_sources(src, BOUNDARY_FILES)
     image = stage / "image"
-    subprocess.run([sys.executable, "-I", "-B", "-S", src / "prostranstvo/portable/package.py", image],
-                   check=True, timeout=360)
+    subprocess.run([sys.executable, "-I", "-B", "-S", src / "prostranstvo/portable/package.py", image, "--with-falcon"],
+                   check=True, timeout=600)
+    # The JAR pins portable/engine.sha256. The broker verifies each engine DLL during
+    # staging for Falcon only. Arithmetic jobs never load or copy accelerator libraries.
+    for name in ("probe.dll", "llama.dll", "ggml-cuda.dll", "cudart64_12.dll"):
+        if not (image / "engine" / name).is_file():
+            raise RuntimeError("Неполный комплект для пробы Falcon")
+    # Exercise the production entry without user weights or a device requirement.
+    # A missing card or driver must block immediately. On an RTX, a changed GGUF must block.
+    changed = stage / "changed.gguf"
+    changed.write_bytes(b"GGUF" + bytes(20))
+    request = json.dumps(["FALCON1", str(changed.resolve()), 24, "0" * 64]).encode("ascii")
+    denied = subprocess.run([image / "runtime/python.exe", "-I", "-B", "-S",
+                             image / "portable/broker.py", "--falcon"],
+                            input=request, capture_output=True, timeout=30)
+    if denied.returncode != 2 or denied.stdout.strip() not in {
+            b"BLOCKED DRIVER", b"BLOCKED CARD", b"BLOCKED HEAT", b"BLOCKED FILE"}:
+        raise RuntimeError("Отказ для неподтверждённой модели не прошёл проверку.")
     entries = "".join(f"{forge.digest(p)}  {p.relative_to(image).as_posix()}\n"
-                      for p in sorted(image.rglob("*")) if p.is_file())
+                      for p in sorted(image.rglob("*")) if p.is_file() and p.parent != image / "engine")
     with zipfile.ZipFile(jar, "a") as archive:
         archive.writestr("sandbox.sha256", entries.encode("utf-8"))
     return image

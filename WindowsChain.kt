@@ -127,7 +127,7 @@ internal class ChainProcess(
             val result = action()
             synchronized(this) {
                 ensureActive()
-                entry.append(if (kind == OrderJournal.Kind.CHAIN) "DONE" else "VERIFIED")
+                entry.append(if (kind.delivery) "VERIFIED" else "DONE")
             }
             return result
         } catch (e: Exception) {
@@ -183,11 +183,16 @@ internal class ChainProcess(
         }
         require(expected.isNotEmpty())
         val actual = mutableSetOf<String>()
+        val engine = root.resolve("engine")
         Files.walk(root).use { paths ->
             paths.forEach { path ->
                 checkpoint()
                 require(!Files.isSymbolicLink(path) && path.toRealPath() == path)
-                if (!Files.isDirectory(path)) {
+                if (path.parent == engine) {
+                    // The pinned portable/engine.sha256 is checked here. The broker hashes
+                    // each allowed DLL while staging the private worker, only for a trial.
+                    require(Files.isRegularFile(path))
+                } else if (!Files.isDirectory(path)) {
                     val relative = root.relativize(path).toString().replace('\\', '/')
                     require(relative in expected && Files.isRegularFile(path) && Files.size(path) < 32L * 1024 * 1024)
                     val digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path))
@@ -207,13 +212,17 @@ internal class ChainProcess(
         }
 
     private fun runWorker(confirmed: ConfirmedOrder<*>, deadline: Long?): String {
+        val probe = confirmed.order is FalconOrder
+        if (probe) require(deadline != null && ticket?.kind == OrderJournal.Kind.FALCON)
         fun remaining(): Long {
+            if (probe) return checkNotNull(deadline) - System.nanoTime()
             val perProcess = TimeUnit.SECONDS.toNanos(35)
             return if (deadline == null) perProcess else minOf(perProcess, deadline - System.nanoTime())
         }
         val root = try {
             verifiedImage { ensureActive(); check(remaining() > 0) }
         } catch (e: Exception) {
+            if (probe && remaining() <= 0) throw FalconStop("BLOCKED TIME")
             throw ImageMismatch(e)
         }
         val payload: String
@@ -225,23 +234,28 @@ internal class ChainProcess(
             ensureActive()
             check(remaining() > 0)
             ProcessBuilder(root.resolve("runtime/python.exe").toString(), "-I", "-B", "-S",
-                root.resolve("portable/broker.py").toString(), "--run")
+                root.resolve("portable/broker.py").toString(), if (probe) "--falcon" else "--run")
                 .directory(root.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start().also { running = it }
         }
         try {
-            proc.outputStream.use { it.write(payload.toByteArray(Charsets.US_ASCII)) }
+            proc.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
             val limit = System.nanoTime() + remaining()
             while (true) {
                 ensureActive()
                 val left = limit - System.nanoTime()
+                if (probe && left <= 0) throw FalconStop("BLOCKED TIME")
                 check(left > 0)
                 if (proc.waitFor(minOf(left, TimeUnit.MILLISECONDS.toNanos(200)), TimeUnit.NANOSECONDS)) break
             }
-            check(proc.exitValue() == 0 && !cancelled)
+            check(!cancelled)
+            if (probe && remaining() <= 0) throw FalconStop("BLOCKED TIME")
             val bytes = proc.inputStream.use { it.readNBytes(257) }
             require(bytes.size in 1..256)
-            return bytes.toString(Charsets.US_ASCII).removeSuffix("\n").removeSuffix("\r")
+            val reply = bytes.toString(Charsets.US_ASCII).removeSuffix("\n").removeSuffix("\r")
+            if (probe && proc.exitValue() == 2) throw FalconStop(reply)
+            check(proc.exitValue() == 0)
+            return reply
         } finally {
             if (proc.isAlive) proc.destroyForcibly()
             running = null
