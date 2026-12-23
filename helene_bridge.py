@@ -18,11 +18,12 @@ from urllib.parse import unquote, urlsplit
 
 import start
 from journal import Journal
+from reply_profile import DESKTOP
 
 MODEL_ID = "sandbox-gguf"
 MAX_BODY = 48 * 1024
 MAX_TEXT = 24 * 1024
-MAX_TOKENS = 512
+MAX_TOKENS = DESKTOP.ceiling
 MAX_RESULT = 10 * 1024
 
 
@@ -50,9 +51,7 @@ def normalize(request):
             raise ValueError("Мост принимает только текстовые сообщения.")
         messages.append({"role": row["role"], "content": content})
     tokens = request.get("max_tokens", request.get("max_completion_tokens", MAX_TOKENS))
-    if type(tokens) is not int or tokens < 1:
-        raise ValueError("Неверный предел токенов.")
-    wire = json.dumps({"messages": messages, "max_tokens": min(MAX_TOKENS, tokens)}, ensure_ascii=False).encode()
+    wire = json.dumps({"messages": messages, "max_tokens": DESKTOP.limit(tokens)}, ensure_ascii=False).encode()
     if len(wire) > MAX_TEXT:
         raise ValueError("Контекст больше 24 КиБ. Откройте новый чат или сократите текст.")
     return wire
@@ -122,19 +121,28 @@ def make_handler(token, ask, calls, journal):
             with journal.transaction() as db:
                 db.execute("INSERT INTO journal VALUES (?, 'helene', ?, 'running', NULL)",
                            (key, hashlib.sha256(wire).hexdigest()))
-            raw = ask(wire, MAX_RESULT)
+            limit = json.loads(wire)["max_tokens"]
+            started = time.monotonic_ns()
+
+            def report(usage=None, reason=None):
+                elapsed_ms = (time.monotonic_ns() - started) // 1_000_000
+                print(DESKTOP.report(usage, reason, limit, elapsed_ms, bool(request.get("tools"))), flush=True)
+
             try:
+                raw = ask(wire, MAX_RESULT)
                 response = json.loads(raw) if raw else {}
                 content = response.get("content")
                 reason = response.get("finish_reason")
                 usage = response.get("usage")
                 if not isinstance(content, str) or not content.strip() or reason not in ("stop", "length"):
                     raise ValueError(response.get("error", "Движок GGUF не вернул текст."))
-            except (ValueError, AttributeError, OSError) as exc:
+            except (ValueError, AttributeError, OSError, RuntimeError) as exc:
+                report()
                 journal.finish(key, "failed", None)
                 self.error(502, str(exc))
                 return
 
+            report(usage, reason)
             journal.finish(key, "done", content)
             meta = {"id": key, "created": int(time.time()), "model": MODEL_ID}
             if request.get("stream") is True:
@@ -211,7 +219,7 @@ def main():
             staging = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix="helene-gguf-")))
             verified = weights.stage_local(model, staging, reference)
             worker = Path(__file__).with_name("helene_worker.py")
-            link = ModelLink(sandbox_command(model_sandbox, verified, worker), timeout=300,
+            link = ModelLink(sandbox_command(model_sandbox, verified, worker), timeout=DESKTOP.timeout,
                              isolated=True, sandboxed=True)
             def close_model():
                 if not link.dead:
