@@ -62,6 +62,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
     val send = JButton("Отправить")
     val reset = JButton("Новая задача")
     private val status = JLabel()
+    private val model = JButton("Выбрать GGUF…")
     private val planning = Planning()
     private val chain = ChainDialog()
     private val calculator = CalculatorDialogue()
@@ -92,9 +93,25 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
         top.add(JLabel("КУЗНИЦА").apply { font = font(13, true); foreground = teal })
         top.add(JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply {
             isOpaque = false
+            add(model)
             add(save)
             add(reset)
         }, BorderLayout.EAST)
+        model.addActionListener {
+            if (active != null || ready != null || chain.active || calculator.active || planning.waiting) return@addActionListener
+            val chooser = JFileChooser().apply {
+                fileSelectionMode = JFileChooser.FILES_ONLY
+                dialogTitle = "Выбери скачанный GGUF для Александра и суда"
+                fileFilter = javax.swing.filechooser.FileNameExtensionFilter("Модель GGUF", "gguf")
+                isAcceptAllFileFilterUsed = false
+            }
+            if (chooser.showDialog(this, "Выбрать и запомнить") == JFileChooser.APPROVE_OPTION) {
+                val path = chooser.selectedFile.toPath()
+                work("Читаю заголовок и считаю SHA-256…", { worker ->
+                    ModelProfile.local().select(path, worker)
+                }, modelCheck = true) { weights -> "Запомнил путь к файлу. " + weights.report() }
+            }
+        }
         save.addActionListener {
             val result = ready ?: return@addActionListener
             val chooser = JFileChooser().apply {
@@ -177,9 +194,14 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
         return true
     }
 
+    private fun updateModelButton() {
+        model.isEnabled = active == null && ready == null && !chain.active && !calculator.active && !planning.waiting
+    }
+
     private fun startOver() {
         if (!cancel()) return
         reset.text = "Новая задача"
+        updateModelButton()
         send.isEnabled = true
         field.isEnabled = true
         log.text = ""
@@ -198,12 +220,13 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
     private fun <T> work(
         title: String, run: (ChainProcess) -> T,
         kind: OrderJournal.Kind? = null, continuation: OrderJournal.Ticket? = null,
-        protectedFolder: Path? = null,
+        protectedFolder: Path? = null, modelCheck: Boolean = false,
         success: (T) -> String
     ) {
         val alternativeFolder = alternative
         val worker = ChainProcess(continuation = continuation)
         active = worker
+        updateModelButton()
         field.isEnabled = false
         send.isEnabled = false
         reset.text = "Остановить"
@@ -226,7 +249,12 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
                         pendingTicket = checkNotNull(worker.ticket)
                     success(result)
                 } catch (e: java.util.concurrent.ExecutionException) {
-                    if (e.cause is JournalFailure && kind != null && worker.ticket == null) {
+                    if (e.cause is LocalWeights.AdapterSelected)
+                        "Это накладка LoRA. Выбери основной файл модели. Предыдущий выбор сохранён."
+                    else if (modelCheck)
+                        "Не смог сверить модель. Проверь, что GGUF доступен локально, файл цел и профиль доступен. " +
+                            "Если менял модель, выбери её заново. Движок не запускал."
+                    else if (e.cause is JournalFailure && kind != null && worker.ticket == null) {
                         // Only before the first admission. Reuse the same permit and its original deadline.
                         val fallback = chooseJournal(saveReceipt = true)
                         if (fallback != null) {
@@ -258,6 +286,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
                 val warning = if (worker.journalWarning)
                     "\nНе смог дописать квитанцию. Проверь папку вручную." else ""
                 write("Александр", message + number + warning)
+                updateModelButton()
                 save.isEnabled = true
                 status.text = when {
                     ready != null -> "Выбери папку или начни новую задачу"
@@ -280,6 +309,15 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
         if (text.isNotEmpty()) write("Вы", text.take(1600))
         val idle = !planning.waiting && !chain.active && !calculator.active
         val query = text.lowercase().trimEnd('.', '?', '!')
+        if (idle && query in setOf("проверь модель", "какая у тебя модель", "какая модель выбрана", "проверь gguf")) {
+            work("Сверяю файл модели с сохранённой суммой…", {
+                ModelProfile.local().verify(it)
+            }, modelCheck = true) { weights ->
+                weights?.let { "Файл совпадает с выбранным. " + it.report() }
+                    ?: "Скачай GGUF на этот ПК и нажми «Выбрать GGUF…». Для расчётов файл не требуется."
+            }
+            return
+        }
         val fromFolder = query == "квитанции из папки" || query.startsWith("квитанция из папки ")
         val byNumber = query.startsWith("квитанция ") || query.startsWith("покажи квитанцию ")
         if (idle && (query in setOf("последний заказ", "покажи последний заказ", "последняя квитанция") ||
@@ -313,6 +351,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
         }
         val build = if (planning.waiting || chain.active) null else calculator.receive(text)
         if (build != null) {
+            updateModelButton()
             write("Александр", build.text)
             status.text = if (calculator.active) "Продолжи или напиши «Отмена»" else "Опиши задачу"
             if (build.permit != null) {
@@ -332,6 +371,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
         }
         val next = if (planning.waiting) null else chain.receive(text)
         write("Александр", next?.text ?: planning.turn(text))
+        updateModelButton()
         next?.confirmed?.let {
             val permit = it
             work("Песочница проверяет расчёт", { it.execute(permit) }, OrderJournal.Kind.CHAIN) { result ->
@@ -347,6 +387,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
 private fun smokeTest() {
     checkWindowCycle()
     checkJournal()
+    checkModelProfile()
     checkCalculator()
     var now = 0L
     val trial = ChainDialog { now }
