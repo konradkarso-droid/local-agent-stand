@@ -107,8 +107,8 @@ internal class ModelProfile(private val folder: Path) {
         return weights
     }
 
-    /** Recheck explicitly. Neither window startup nor an ordinary order reads the large file. */
-    fun verify(worker: ChainProcess): LocalWeights? {
+    /** Read only the saved selection. The broker rehashes the locked handle before generation. */
+    fun saved(): LocalWeights? {
         if (Files.notExists(record, NOFOLLOW_LINKS)) return null
         root()
         require(Files.isRegularFile(record, NOFOLLOW_LINKS))
@@ -117,10 +117,12 @@ internal class ModelProfile(private val folder: Path) {
         val fields = JSONObject(data.decodeToString(throwOnInvalidSequence = true))
         val file = Path.of(fields.getString("path"))
         require(file.isAbsolute && file.normalize() == file)
-        val current = LocalWeights.inspect(file, worker::ensureActive)
-        check(current.sha256 == fields.getString("sha256") && current.bytes == fields.getLong("bytes") &&
-            current.architecture == fields.getString("architecture"))
-        return current
+        return LocalWeights(file, fields.getLong("bytes"), fields.getString("sha256"), fields.getString("architecture"))
+    }
+
+    fun verify(worker: ChainProcess): LocalWeights? {
+        val expected = saved() ?: return null
+        return LocalWeights.inspect(expected.path, worker::ensureActive).also { check(it == expected) }
     }
 }
 
@@ -128,7 +130,7 @@ internal fun LocalWeights.report(): String {
     val name = if (architecture == "falcon-h1") "Falcon-H1" else architecture
     return "Файл для диалога и суда — ${path.fileName}. Архитектура по заголовку — $name. " +
         "Размер — $bytes байт.\nSHA-256 — $sha256\n" +
-        "Движок не запускал. Генерация и чтение слоя для быстрого суда пока не проверены."
+        "Движок не запускал. Для разовой проверки генерации выбери «Проба на RTX»."
 }
 
 internal fun checkModelProfile() {
@@ -164,7 +166,7 @@ internal fun checkModelProfile() {
             check(runCatching { profile.select(file, ChainProcess()) }.isFailure)
         }
         Files.write(file, fixture("model"))
-        check(profile.verify(ChainProcess()) == chosen)
+        check(profile.saved() == chosen && profile.verify(ChainProcess()) == chosen)
         check(profile.select(file, ChainProcess()) == chosen)
         check(Files.list(dir.resolve("profile")).use { it.count() } == 1L)
     } finally {

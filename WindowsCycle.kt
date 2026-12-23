@@ -10,7 +10,7 @@ import com.uroboros.will.ToteResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 
-/** Without a hardware reading, keep WARNING for the agreed short, model-free orders. */
+/** Without a hardware reading, keep WARNING for bounded orders. The Falcon broker also monitors NVML. */
 internal class WindowCycle(
     private val monitor: SafetyZoneSource = object : SafetyZoneSource {
         override val zone = MutableStateFlow(SafetyZone.WARNING)

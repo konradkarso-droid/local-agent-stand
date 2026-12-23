@@ -14,7 +14,9 @@ import java.util.concurrent.TimeUnit
 /** A receipt is data only. Reading one never constructs a launch permit or opens its destination. */
 internal class OrderJournal(private val directory: Path) {
     enum class Kind(val title: String, val probes: Int) {
-        CHAIN("Расчёт", 1), CREATE("Создание калькулятора", 1), REPAIR("Ремонт копии", 2)
+        CHAIN("Расчёт", 1), FALCON("Проба Falcon-H1", 1),
+        CREATE("Создание калькулятора", 1), REPAIR("Ремонт копии", 2);
+        val delivery get() = this == CREATE || this == REPAIR
     }
 
     companion object {
@@ -69,8 +71,8 @@ internal class OrderJournal(private val directory: Path) {
             check(when (step) {
                 "BEGIN" -> event == ""
                 "RUN" -> event in setOf("BEGIN", "RUN") && probes < kind.probes
-                "DONE" -> event == "RUN" && kind == Kind.CHAIN
-                "VERIFIED" -> event == "RUN" && kind != Kind.CHAIN && probes == kind.probes
+                "DONE" -> event == "RUN" && !kind.delivery
+                "VERIFIED" -> event == "RUN" && kind.delivery && probes == kind.probes
                 "SAVING" -> event == "VERIFIED"
                 "PUBLISHED" -> event == "SAVING"
                 "STOP", "CANCEL" -> event in setOf("BEGIN", "RUN", "VERIFIED")
@@ -149,15 +151,20 @@ internal class OrderJournal(private val directory: Path) {
             }
             val result = when (stage.event) {
                 "PUBLISHED" -> "Программа выдана. Папка $folder."
-                "DONE" -> "Расчёт проверен."
+                "DONE" -> if (kind == Kind.FALCON) "Генерация на RTX 3060 подтверждена." else "Расчёт проверен."
                 "VERIFIED" -> "Проверка пройдена. Запись программы не подтверждена."
-                "STOP" -> "Проверка остановлена. Программа не выдана."
+                "STOP" -> if (kind == Kind.FALCON) "Проба остановлена." else "Проверка остановлена. Программа не выдана."
                 "CANCEL" -> "Заказ отменён."
                 "SAVING" -> "$unknown\n$folder"
                 else -> unknown
             }
+            val calls = when {
+                kind != Kind.FALCON || stage.probes == 0 -> "0"
+                stage.event == "DONE" -> "1"
+                else -> "не подтверждено, не более одного"
+            }
             Reading("${kind.title} · $id\n$result\nДопущено проб — ${stage.probes}, " +
-                "прошло ${rows.last().getLong("ms")} мс. Вызовов модели — 0.",
+                "прошло ${rows.last().getLong("ms")} мс. Вызовов модели — $calls.",
                 stage.event in setOf("PUBLISHED", "DONE", "STOP", "CANCEL"))
         } catch (_: Exception) {
             Reading("$id\n$unknown")
@@ -209,6 +216,18 @@ internal fun checkJournal() {
             }
         }.isFailure)
         check("отменён" in book.describe(checkNotNull(cancelled.ticket).id))
+        val probe = ChainProcess()
+        probe.recorded(book, OrderJournal.Kind.FALCON) {
+            val receipt = checkNotNull(probe.ticket)
+            receipt.append("RUN")
+            check(runCatching { receipt.append("RUN") }.isFailure)
+            check(runCatching { receipt.append("VERIFIED") }.isFailure)
+        }
+        check("Вызовов модели — 1" in book.describe(checkNotNull(probe.ticket).id))
+        val failed = book.begin(OrderJournal.Kind.FALCON)
+        failed.append("RUN")
+        failed.append("STOP")
+        check("не подтверждено" in book.describe(failed.id))
         val denied = OrderJournal(broken.resolve("orders"))
         var ran = false
         check(runCatching {

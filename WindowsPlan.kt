@@ -63,6 +63,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
     val reset = JButton("Новая задача")
     private val status = JLabel()
     private val model = JButton("Выбрать GGUF…")
+    private val probe = JButton("Проба на RTX")
     private val planning = Planning()
     private val study = WindowStudy()
     private val chain = ChainDialog()
@@ -95,9 +96,11 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
         top.add(JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply {
             isOpaque = false
             add(model)
+            add(probe)
             add(save)
             add(reset)
         }, BorderLayout.EAST)
+        probe.addActionListener { offerFalcon() }
         model.addActionListener {
             if (active != null || ready != null || chain.active || calculator.active || planning.waiting) return@addActionListener
             val chooser = JFileChooser().apply {
@@ -158,7 +161,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
         reset.font = font(14)
         row.add(send, BorderLayout.EAST)
         bottom.add(row)
-        bottom.add(JLabel("Без модели. Переписка остаётся в окне. Для подтверждённых заказов сохраняю квитанции.")
+        bottom.add(JLabel("Переписка остаётся в окне. Пробу модели запускаю только с разрешения.")
             .apply { foreground = muted; font = font(13) }, BorderLayout.SOUTH)
         add(bottom, BorderLayout.SOUTH)
         field.addActionListener { submit() }
@@ -199,6 +202,45 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
 
     private fun updateModelButton() {
         model.isEnabled = active == null && ready == null && !chain.active && !calculator.active && !planning.waiting
+        probe.isVisible = ready == null
+        probe.isEnabled = model.isEnabled
+    }
+
+    private fun offerFalcon() {
+        if (!probe.isEnabled || active != null || ready != null) return
+        study.leaveTopic()
+        val saved = runCatching { ModelProfile.local().saved() }.getOrNull()
+        if (saved == null || saved.architecture != "falcon-h1") {
+            write("Александр", "Сначала выбери локальный GGUF Falcon-H1. Движок не запускал.")
+            return
+        }
+        val order = runCatching { FalconOrder(saved) }.getOrNull()
+        if (order == null) {
+            write("Александр", "Не могу проверить этот файл. Выбери локальный GGUF Falcon-H1 заново.")
+            return
+        }
+        val plan = "Файл — ${saved.path}\nSHA-256 — ${saved.sha256}\n\n" +
+            "Сверю файл и проверю один запрос «Once upon a time» в Песочнице.\n" +
+            "Только RTX 3060, до 8 токенов и двух минут вместе с проверкой.\n" +
+            "Показания температуры могут быть недоступны. При аварийном сигнале остановлюсь.\n" +
+            "Без сети и повтора. Переписку модели не передам. В журнале останется итог."
+        val options = arrayOf("Запустить один раз", "Отмена")
+        val details = JTextArea(plan, 10, 52).apply {
+            isEditable = false
+            lineWrap = true
+            wrapStyleWord = true
+            caretPosition = 0
+        }
+        if (JOptionPane.showOptionDialog(this, JScrollPane(details), "Проба Falcon-H1 на RTX 3060",
+                JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]) != 0) {
+            write("Александр", "Проба отменена. Движок не запускал.")
+            return
+        }
+        val trial = order.confirm()
+        work("Проверяю файл, Песочницу и генерацию на RTX 3060…", trial::run, OrderJournal.Kind.FALCON) { n ->
+            "Falcon-H1 выполнил пробу на RTX 3060. Получено токенов — $n. " +
+                "Проверил генерацию. Диалог и быстрый суд ещё не проверял."
+        }
     }
 
     private fun startOver() {
@@ -267,7 +309,9 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
                             return
                         }
                         "Квитанция не создана. Расчёт не запускал. План снят."
-                    } else if (e.cause is ControlMismatch)
+                    } else if (e.cause is FalconStop)
+                        (e.cause as FalconStop).explanation + " Повтора не будет."
+                    else if (e.cause is ControlMismatch)
                         "Контроль не сошёлся. Программу не выдал. Проверь условие или начни новый заказ."
                     else if (title == "Сверяю квитанцию и исходники")
                         "Не смог подтвердить версию. Укажи целую папку Calculator-… с исходниками и квитанцией."
@@ -313,6 +357,10 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
         if (text.isNotEmpty()) write("Вы", text.take(1600))
         val idle = !planning.waiting && !chain.active && !calculator.active
         val query = text.lowercase().trimEnd('.', '?', '!')
+        if (idle && query in setOf("проба на rtx", "попробуй модель на rtx", "проверь генерацию на rtx")) {
+            offerFalcon()
+            return
+        }
         if (idle && query in setOf("проверь модель", "какая у тебя модель", "какая модель выбрана", "проверь gguf")) {
             study.leaveTopic()
             work("Сверяю файл модели с сохранённой суммой…", {
@@ -412,6 +460,7 @@ private fun smokeTest() {
     checkWindowCycle()
     checkJournal()
     checkModelProfile()
+    checkFalconOrder()
     checkWindowStudy()
     checkCalculator()
     var now = 0L
