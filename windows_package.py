@@ -21,6 +21,20 @@ BOUNDARY = "f8f3e884bad83047082b1c4cc86371102e3e9c7f"
 BOUNDARY_FILES = "f7601d39527dfbc085bf5e02810f7991316252d85e3879e2047305057f7eb939"
 
 
+def check_probes(root, kotlin, env, jars):
+    # Отдельный модуль видит внутренние типы досок, но в образ не попадёт.
+    probe = root / "probe.jar"
+    core = jars / "alexander.jar"
+    cp = os.pathsep.join(str(jars / name) for name in
+                         ("alexander.jar", "product.jar", "rules.jar", "json.jar", "kotlin-stdlib.jar"))
+    subprocess.run(["java", "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", str(kotlin / "lib/*"),
+                    "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", kotlin,
+                    "-Xfriend-paths=" + str(core), "-cp", cp, "-d", probe,
+                    start.ROOT / "tests/WindowsProbe.kt"], env=env, check=True, timeout=120)
+    subprocess.run(["java", "-Xmx384m", "-Dfile.encoding=UTF-8", "-cp", cp + os.pathsep + str(probe),
+                    "com.uroboros.will.tasks.WindowsProbeKt"], env=env, check=True, timeout=90)
+
+
 def catalogue(root, jar):
     # The Linux setup and this package use exactly the same verified Forge sources.
     stage = root / "rules"
@@ -89,6 +103,7 @@ def build():
             shutil.copyfile(jar, jars / jar.name)
         shutil.copyfile(root / "rules.jar", jars / "rules.jar")
         shutil.copyfile(product, jars / "product.jar")
+        check_probes(root, kotlin, env, jars)
         windows_product.bundle(root, jars / "alexander.jar", kotlin, env)
         isolated = sandbox(root, jars / "alexander.jar") if os.name == "nt" else None
         subprocess.run(["jpackage", "--type", "app-image", "--name", "Alexander",
