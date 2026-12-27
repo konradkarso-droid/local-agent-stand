@@ -15,18 +15,54 @@ internal class Skin {
     var english = false
     fun t(ru: String, en: String) = if (english) en else ru
     private fun tone(day: Int, night: Int) = Color(if (dark) night else day)
-    val ground get() = tone(0xEAF3F4, 0x091923)
-    val panel get() = tone(0xFFFFFF, 0x102733)
-    val ink get() = tone(0x123542, 0xE2F3F4)
-    val muted get() = tone(0x446371, 0xA6C2CD)
-    val line get() = tone(0xC0D6DC, 0x30515F)
-    val accent get() = tone(0x006C69, 0x6CE1D0)
-    val active get() = tone(0x1265AA, 0x6CBFFF)
-    val waiting get() = tone(0x985100, 0xFFCA78)
-    val stopped get() = tone(0xAD2C3B, 0xFF9097)
-    fun frame() = BorderFactory.createLineBorder(line)
+    var transparency = 16
+        set(value) { field = value.coerceIn(0, 28) }
+    val ground get() = tone(0xBCEFF8, 0x082432)
+    val panel get() = tone(0xEFFCFF, 0x062233)
+    val ink get() = tone(0x10394A, 0xFFFFFF)
+    val muted get() = tone(0x285667, 0xC0E4EB)
+    val line get() = tone(0x559CAE, 0x467988)
+    val mint = Color(0x88FEF1)
+    val accent get() = tone(0x006674, 0x70F4E6)
+    val bright get() = tone(0x005965, 0xA8FFF3)
+    val sun = Color(0xFFDE68)
+    val amber = Color(0xFFAC50)
+    val coral = Color(0xFF8272)
+    val active get() = if (dark) amber else Color(0x913C00)
+    val waiting get() = if (dark) sun else Color(0x795200)
+    val stopped get() = if (dark) coral else Color(0xA92B27)
+
+    private fun Surface.deep() = this == Surface.CODE || (dark && this == Surface.CHAT)
+
+    fun surface(kind: Surface) = when {
+        kind.deep() -> tone(0x082B40, 0x041725) to tone(0x041F36, 0x031121)
+        kind == Surface.CHAT -> Color(0x004C61) to Color(0x073853)
+        kind == Surface.PANEL -> tone(0xF5FFFF, 0x093346) to tone(0xDBF8FC, 0x071F33)
+        else -> tone(0xFFFFFF, 0x072539) to tone(0xEAFFFF, 0x061C2E)
+    }
+
+    // The dark chat and code share both the gradient and its opacity curve.
+    fun opacity(kind: Surface): Int {
+        val percent = when {
+            kind.deep() -> transparency * 8 / 28
+            !dark && kind == Surface.CHAT -> transparency * 17 / 28
+            else -> transparency
+        }
+        return 255 - percent * 255 / 100
+    }
+
+    fun clearPane(pane: JScrollPane) {
+        pane.isOpaque = false
+        pane.viewport.isOpaque = false
+        (pane.viewport.view as JComponent).isOpaque = false
+        pane.viewport.scrollMode = JViewport.SIMPLE_SCROLL_MODE
+        pane.border = null
+        scrollbar(pane)
+    }
+
     fun scrollbar(pane: JScrollPane) {
         pane.verticalScrollBar.apply {
+            isOpaque = false
             preferredSize = Dimension(9, 0)
             setUI(object : javax.swing.plaf.basic.BasicScrollBarUI() {
                 override fun createDecreaseButton(orientation: Int) = JButton().apply { preferredSize = Dimension() }
@@ -35,51 +71,32 @@ internal class Skin {
                     thumbColor = line
                     trackColor = panel
                 }
+                override fun paintTrack(g: Graphics, c: JComponent, r: Rectangle) = Unit
                 override fun paintThumb(g: Graphics, c: JComponent, r: Rectangle) {
-                    g.color = if (isThumbRollover) muted else line
+                    g.color = if (isThumbRollover) Color(0x3CCAC4) else Color(0x52B9C1)
                     g.fillRoundRect(r.x + 1, r.y + 1, 6, r.height - 2, 6, 6)
                 }
             })
         }
     }
-    fun text(c: javax.swing.text.JTextComponent) {
-        c.foreground = ink
+    fun text(c: javax.swing.text.JTextComponent, onDeep: Boolean = false) {
+        c.foreground = if (onDeep) Color.WHITE else ink
         c.background = panel
         c.caretColor = accent
-        c.selectionColor = accent
-        c.selectedTextColor = panel
+        c.selectionColor = if (onDeep) mint else accent
+        c.selectedTextColor = if (onDeep) Color(0x062535) else panel
     }
     fun button(b: JButton, title: String, primary: Boolean = false) {
+        b.setUI(FacetButton(this, primary))
         b.text = title
         b.font = face(13, primary)
         b.isContentAreaFilled = false
-        b.isOpaque = true
+        b.isOpaque = false
+        b.isRolloverEnabled = true
         b.foreground = if (primary) panel else ink
         b.background = if (primary) accent else panel
-        b.border = BorderFactory.createCompoundBorder(if (primary) BorderFactory.createLineBorder(accent)
-            else frame(), EmptyBorder(7, 11, 7, 11))
+        b.border = EmptyBorder(8, 13, 8, 13)
         b.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-    }
-}
-
-/** Concentric arcs and radial ticks, drawn at the current display scale. */
-internal class Mark(private val skin: Skin) : JComponent() {
-    init { preferredSize = Dimension(47, 42) }
-    override fun paintComponent(g: Graphics) {
-        val pen = g.create() as Graphics2D
-        pen.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        pen.translate(21, height / 2)
-        pen.color = skin.accent
-        pen.stroke = BasicStroke(1.6f)
-        repeat(3) { pen.drawArc(-18,-18,36,36, 90 + 120 * it, 105) }
-        pen.drawOval(-13, -13, 26, 26)
-        pen.fillPolygon(intArrayOf(0, 8, 0, -8), intArrayOf(-10, 5, 1, 5), 4)
-        pen.color = skin.waiting
-        repeat(3) {
-            pen.drawLine(0, 9, 0, 19)
-            pen.rotate(Math.PI * 2 / 3)
-        }
-        pen.dispose()
     }
 }
 
@@ -89,17 +106,17 @@ internal class Workspace(val skin: Skin, val log: JTextPane) : JPanel(BorderLayo
     val pace = Pace()
     var view: BuildView? = null
         private set
-    private val map = JPanel(BorderLayout(0, 7))
+    private val map = Glass(skin, BorderLayout(0, 7))
     private val summary = JLabel()
     private val hint = JLabel()
     private val track = flat(GridLayout(1, 0, 4, 0))
     private val cards = flat(GridLayout(1, 0, 10, 0))
     private val scroll = JScrollPane(log)
-    private val detail = JPanel(BorderLayout(0, 7))
+    private val detail = Glass(skin, BorderLayout(0, 7))
     private val heading = JLabel()
     private val note = JTextArea()
     private val description = JScrollPane(note).apply { border = null }
-    private val source = JTextArea()
+    internal val source = SourcePane()
     private val code = JScrollPane(source)
     private val explain = JButton()
     private val close = JButton()
@@ -123,7 +140,10 @@ internal class Workspace(val skin: Skin, val log: JTextPane) : JPanel(BorderLayo
     init {
         isOpaque = false
         scroll.verticalScrollBar.unitIncrement = 18
-        cards.add(scroll)
+        cards.add(Glass(skin, BorderLayout(), Surface.CHAT).apply {
+            border = EmptyBorder(3, 5, 6, 6)
+            add(scroll)
+        })
         add(cards)
         map.border = EmptyBorder(12, 16, 12, 16)
         map.add(flat(BorderLayout()).apply {
@@ -145,13 +165,14 @@ internal class Workspace(val skin: Skin, val log: JTextPane) : JPanel(BorderLayo
         source.font = Font(Font.MONOSPACED, Font.PLAIN, 14)
         source.isEditable = false
         source.margin = Insets(12, 12, 12, 12)
-        source.lineWrap = true
-        source.wrapStyleWord = true
         detail.add(object : JPanel(BorderLayout(0, 5)) {
             init {
                 isOpaque = false
                 add(graph, BorderLayout.NORTH)
-                add(code)
+                add(Glass(skin, BorderLayout(), Surface.CODE).apply {
+                    border = EmptyBorder(3, 3, 4, 5)
+                    add(code)
+                })
             }
 
             override fun doLayout() {
@@ -223,16 +244,6 @@ internal class Workspace(val skin: Skin, val log: JTextPane) : JPanel(BorderLayo
         refresh()
     }
 
-    private fun color(v: BuildView, step: Stage) = with(skin) {
-        when {
-            step < v.stage || v.state == BuildView.State.DONE -> accent
-            step > v.stage -> line
-            v.state == BuildView.State.STOP -> stopped
-            v.state == BuildView.State.WAIT -> waiting
-            else -> active
-        }
-    }
-
     private fun caption() = with(skin) {
         val v = view ?: return
         val name = t(v.stage.ru, v.stage.en)
@@ -261,19 +272,15 @@ internal class Workspace(val skin: Skin, val log: JTextPane) : JPanel(BorderLayo
     }
 
     fun refresh() = with(skin) {
-        listOf(scroll, code, description).forEach { scrollbar(it) }
-        scroll.border = frame()
-        text(log)
-        map.background = panel
-        detail.background = panel
-        code.border = frame()
-        text(source)
+        listOf(scroll, code, description).forEach { clearPane(it) }
+        text(log, onDeep = true)
+        text(source, onDeep = true)
         text(note)
         note.foreground = muted
         summary.foreground = ink
-        summary.font = face(14, true)
+        summary.font = face(15, true)
         hint.foreground = muted
-        hint.font = face(12)
+        hint.font = face(13)
         hint.text = t("Выберите этап для разбора", "Select a stage to inspect")
         track.removeAll()
         val v = view
@@ -289,7 +296,13 @@ internal class Workspace(val skin: Skin, val log: JTextPane) : JPanel(BorderLayo
                     v.state == BuildView.State.WAIT -> t("ожидание", "waiting")
                     else -> t("в работе", "active")
                 }
-                val tint = color(v, step)
+                val (tint, band) = when {
+                    completed -> accent to if (dark) accent else Color(0x00A7AF)
+                    step > v.stage -> muted to line.alpha(125)
+                    v.state == BuildView.State.STOP -> stopped to Color(0xFF685A)
+                    v.state == BuildView.State.WAIT -> waiting to Color(0xFFCB35)
+                    else -> active to Color(0xFF902C)
+                }
                 val slot = object : JButton(title) {
                     override fun paintComponent(g: Graphics) {
                         val pen = g.create() as Graphics2D
@@ -297,30 +310,36 @@ internal class Workspace(val skin: Skin, val log: JTextPane) : JPanel(BorderLayo
                         val w = width.toDouble()
                         val h = height.toDouble()
                         val selected = chosen == step || model.isRollover || hasFocus()
-                        pen.color = if (selected) ground else panel
-                        pen.fillRect(0, 0, width, height)
-                        pen.color = tint
-                        pen.fill(Path2D.Double().apply {
-                            moveTo(0.0, h); lineTo(5.0, h-8); lineTo(w, h-8); lineTo(w-5, h); closePath()
-                        })
-                        if (selected) pen.drawRect(0, 0, width-1, height-1)
+                        if (selected) {
+                            pen.color = accent.alpha(28)
+                            pen.fillRect(0, 0, width, height)
+                            pen.color = accent
+                            pen.drawLine(1, 0, width-1, 0)
+                        }
+                        val strip = Path2D.Double().apply {
+                            moveTo(0.0, h); lineTo(5.0, h-9); lineTo(w, h-9); lineTo(w-5, h); closePath()
+                        }
+                        pen.color = band
+                        pen.fill(strip)
+                        pen.clip(strip)
+                        pen.color = Color(0x083041)
                         if (completed) {
-                            pen.color = panel
-                            pen.drawLine(10, height-4, 12, height-2)
-                            pen.drawLine(12, height-2, 16, height-6)
+                            pen.stroke = BasicStroke(1.5f)
+                            pen.drawLine(10, height-5, 12, height-3)
+                            pen.drawLine(12, height-3, 16, height-7)
                         } else if (step == v.stage) {
-                            pen.color = panel
-                            for (i in 8 until width-3 step 9) pen.drawLine(i, height-1, i+4, height-7)
+                            for (i in 8 until width-3 step 10) pen.drawLine(i, height, i+5, height-9)
                         }
                         pen.dispose()
                         super.paintComponent(g)
                     }
                 }
                 slot.isContentAreaFilled = false
+                slot.isOpaque = false
                 slot.isRolloverEnabled = true
-                slot.foreground = if (step == v.stage) tint else if (completed) accent else muted
-                slot.font = face(12, step == v.stage)
-                slot.border = EmptyBorder(6, 0, 15, 0)
+                slot.foreground = tint
+                slot.font = face(13, step == v.stage || step == chosen)
+                slot.border = EmptyBorder(7, 0, 16, 0)
                 slot.toolTipText = "$title · $state"
                 slot.accessibleContext.accessibleName = slot.toolTipText
                 slot.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
@@ -356,9 +375,9 @@ internal class Workspace(val skin: Skin, val log: JTextPane) : JPanel(BorderLayo
         lang.isVisible = available
         val path = if (python) "python/${sections[file].lowercase()}.py" else "kotlin/${sections[file]}.kt"
         val formula = v.rule?.format(v.labels).orEmpty()
-        source.text = if (available) (if (python) "# " else "// ") + path + "\n" + sources.getValue(path)
+        val shown = if (available) (if (python) "# " else "// ") + path + "\n" + sources.getValue(path)
             else t("Исходники появятся после выбора формулы.", "Source appears once a formula has been selected.")
-        source.caretPosition = 0
+        source.showCode(shown, skin)
         val purpose = when (step) {
             Stage.INPUT -> t("Порядок входов", "Input order") + " · " + v.labels.joinToString()
             Stage.RULE -> t("Формула из открытых примеров", "Rule from open examples")
@@ -420,11 +439,8 @@ internal class FormulaMap(private val skin: Skin, private val inspect: (Int, Str
                 toolTipText = part
                 accessibleContext.accessibleName = part
                 cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                isContentAreaFilled = false
-                isOpaque = true
-                foreground = if (node == root) skin.panel else skin.accent
-                background = if (node == root) skin.accent else skin.ground
-                border = BorderFactory.createLineBorder(if (level == 0) skin.line else skin.accent)
+                skin.button(this, label, node == root)
+                border = EmptyBorder(0, 2, 0, 2)
                 font = face(if (level == 0) 12 else 15, level > 0)
                 addActionListener {
                     inspect(if (level == 0) 0 else if (node == root) 1 else 2, part)
@@ -463,7 +479,7 @@ internal class FormulaMap(private val skin: Skin, private val inspect: (Int, Str
             val y = a.y + a.height / 2
             val end = b.y + b.height / 2
             val mid = (x + b.x) / 2
-            pen.color = skin.muted
+            pen.color = skin.accent
             pen.drawPolyline(intArrayOf(x, mid - 10, mid + 10, b.x), intArrayOf(y, y, end, end), 4)
             pen.color = skin.accent
             pen.fillOval(x + 4, y - 2, 4, 4)
