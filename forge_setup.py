@@ -13,8 +13,8 @@ import zipfile
 import start
 
 REPO = "https://github.com/konradkarso-droid/agent-mobile.git"
-REVISION = "daf3c4e32e354d9150e711de00e417176d0221d5"
-SOURCES = "9e2109883bb5330ce104b94e6783a6f5a6598ed57c2f3fbd0addc27e37eba889"
+REVISION = "0be2c1bf5c935fd5b0dd1cf1b21914b85ea861b3"
+SOURCES = "38906583efc679c3d5c0562127d3f7bf0043f0263e998272de6e0bd68aa3c392"
 DESKTOP = Path("tools/forge/desktop")
 SELECTED = (str(DESKTOP), "tools/code-spectrum",
             "app/src/main/java/com/uroboros/util/LexemeSpectrum.kt",
