@@ -13,7 +13,7 @@ import zipfile
 import start
 
 REPO = "https://github.com/konradkarso-droid/agent-mobile.git"
-REVISION = "0be2c1bf5c935fd5b0dd1cf1b21914b85ea861b3"
+REVISION = "11e78231774be0471c3d6cb3261f4110f1198052"
 SOURCES = "38906583efc679c3d5c0562127d3f7bf0043f0263e998272de6e0bd68aa3c392"
 DESKTOP = Path("tools/forge/desktop")
 SELECTED = (str(DESKTOP), "tools/code-spectrum",

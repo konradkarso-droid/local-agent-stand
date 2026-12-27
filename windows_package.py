@@ -85,10 +85,15 @@ def check_model_contract(root, kotlin, env, jars):
     cp = os.pathsep.join(str(p) for p in sorted(jars.glob("*.jar")))
     subprocess.run(["java", "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", str(kotlin / "lib/*"),
                     "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", kotlin,
-                    "-cp", cp, "-d", probe, start.ROOT / "tests/PortableModel.kt"],
+                    "-cp", cp + os.pathsep + str(kotlin / "lib/kotlin-compiler.jar"), "-d", probe,
+                    start.ROOT / "tests/PortableModel.kt", start.ROOT / "tests/PortableTasks.kt"],
                    env=env, check=True, timeout=120)
     subprocess.run(["java", "-Xmx384m", "-Dfile.encoding=UTF-8", "-cp", cp + os.pathsep + str(probe),
                     "checks.PortableModelKt"], env=env, check=True, timeout=30)
+    # Компилятор есть только на машине сборки. Проверочные JAR остаются за пределами образа.
+    test_cp = os.pathsep.join((cp, str(probe), str(kotlin / "lib/*")))
+    subprocess.run(["java", "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", test_cp,
+                    "checks.PortableTasksKt", kotlin, root], env=env, check=True, timeout=120)
 
 
 def build():

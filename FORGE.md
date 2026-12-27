@@ -91,7 +91,7 @@ Kotlin или разверните стенд в другой чистой па�
 
 ```bash
 stand="$PWD"
-cd "$stand/.stand/forge-0be2c1bf5c935fd5b0dd1cf1b21914b85ea861b3/tools/forge/desktop/orders"
+cd "$stand/.stand/forge-11e78231774be0471c3d6cb3261f4110f1198052/tools/forge/desktop/orders"
 python3 "$stand/start.py" --forge
 ```
 
@@ -110,8 +110,8 @@ python3 "$stand/start.py" --forge
 Незавершённый заказ имеет статус `unknown`. Это не разрешение начать заново.
 У старых заказов и в отдельном режиме остаётся общая квитанция без шагов JVM.
 
-[plan]: https://github.com/konradkarso-droid/agent-mobile/blob/0be2c1bf5c935fd5b0dd1cf1b21914b85ea861b3/PLAN.md#связка-на-пк-d01
-[mobile]: https://github.com/konradkarso-droid/agent-mobile/tree/0be2c1bf5c935fd5b0dd1cf1b21914b85ea861b3
+[plan]: https://github.com/konradkarso-droid/agent-mobile/blob/11e78231774be0471c3d6cb3261f4110f1198052/PLAN.md#связка-на-пк-d01
+[mobile]: https://github.com/konradkarso-droid/agent-mobile/tree/11e78231774be0471c3d6cb3261f4110f1198052
 [sandbox]: https://github.com/konradkarso-droid/Sandbox/tree/eff731c6aa18f601dc97bdb373b2f96d2999c8e0
 
 ## Вернуться к калькулятору по номеру заказа
