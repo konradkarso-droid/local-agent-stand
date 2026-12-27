@@ -9,9 +9,9 @@ private enum class Mode { OFF, EARLY, GUARD }
 
 private class Trial(
     private val revision: String, private val n: Int, private val limit: Int,
-    hint: Hint?, private val mode: Mode
+    hint: Hint?, private val mode: Mode,
+    private var boards: CalculatorBoards = CalculatorBoards.start(n, listOf(Example(List(n) { 0 }, 0)))
 ) {
-    private var boards = CalculatorBoards.start(n, listOf(Example(List(n) { 0 }, 0)))
     private var hint = hint?.takeIf { it.revision == revision && mode != Mode.OFF &&
         boards.rules.any { rule -> rule.id == it.rule } }
     private var pending: List<Int>? = null
@@ -136,7 +136,133 @@ private fun verify(n: Int, previous: String) {
     }
 }
 
-fun main() {
+fun main(args: Array<String>) {
+    checkRevisionChange(java.nio.file.Path.of(args.single()))
     verify(3, "ab+c-")
     verify(4, "ab*c*d+")
+    for (n in 3..4) transfer(n)
+}
+
+/** Метрики по парам «прошлый заказ, новый заказ». Одна цель встречается
+ * с разными подсказками. Учитываем потери поштучно даже при равном итоге. */
+private class Changes {
+    var pairs = 0
+    var same = 0
+    var gained = 0
+    var lost = 0
+    var repeatedGain = 0
+    var saved = 0
+    var extra = 0
+    var repeatedSaved = 0
+    var baseSolved = 0
+    var baseCost = 0
+    var cost = 0
+    var warnings = 0
+
+    fun record(base: Trial, suggested: Trial, repeated: Boolean) {
+        pairs++
+        if (repeated) same++
+        if (base.result != null) baseSolved++
+        if (base.result == null && suggested.result != null) {
+            gained++
+            if (repeated) repeatedGain++
+        }
+        if (base.result != null && suggested.result == null) lost++
+        if (suggested.spent < base.spent) {
+            saved++
+            if (repeated) repeatedSaved++
+        }
+        if (suggested.spent > base.spent) extra++
+        if (repeated && base.result != null) check(suggested.result != null && suggested.spent <= base.spent)
+        if (suggested.warned) warnings++
+        baseCost += base.spent
+        cost += suggested.spent
+    }
+
+    override fun toString() = "пар $pairs, совпадений $same, исходно $baseSolved, " +
+        "выигрыш $gained (при совпадении $repeatedGain), потери $lost, проб $baseCost → $cost, " +
+        "быстрее $saved (при совпадении $repeatedSaved), дольше $extra, предупреждений $warnings"
+}
+
+private fun transfer(n: Int) {
+    val rules = Formula.all(n)
+    val version = "catalogue-$n"
+    // Сначала восстанавливаем все прежние заказы по другим примерам.
+    // Библиотека готова до выбора новой задачи. Источник один на пару.
+    val previous = listOf(listOf(-3, 5, 11, 2), listOf(6, 2, -5, 9), listOf(31, 12, 23, 17)).map { it.take(n) }
+    val library = rules.map { previousRule ->
+        val examples = previous.map { Example(it, calculate(previousRule.id, it)) }
+        val identified = CalculatorBoards.start(n, examples).rules.single()
+        check(identified.id == previousRule.id)
+        Hint(version, identified.id)
+    }
+    val starts = listOf(listOf(1, 1, 1, 1), listOf(1, 2, 0, 1), listOf(4, 2, 3, 1), listOf(2, -1, 2, 0))
+    val held = listOf(-7, 11, 13, -17).take(n)
+    for (limit in 1..2) {
+        val early = Changes()
+        val guard = Changes()
+        var incompatible = 0
+        var immediate = 0
+        for (start in starts) {
+            val x = start.take(n)
+            for ((answer, targets) in rules.groupBy { calculate(it.id, x) }) {
+                val initial = CalculatorBoards.start(n, listOf(Example(x, answer)))
+                check(initial.rules == targets)
+                val choices = library.filter { hint -> targets.any { it.id == hint.rule } }
+                for (truth in targets) {
+                    fun run(mode: Mode, hint: Hint?): Trial {
+                        val t = Trial(version, n, limit, hint, mode, initial)
+                        val asked = mutableSetOf<List<Int>>()
+                        while (true) {
+                            val q = t.next() ?: break
+                            check(q != x && q !in previous && q != held && asked.add(q))
+                            t.answer(calculate(truth.id, q))
+                        }
+                        check(t.spent == asked.size && t.spent <= limit)
+                        t.result?.let { result ->
+                            check(result.id == truth.id && result.agrees(Example(held, calculate(truth.id, held))))
+                        }
+                        return t
+                    }
+
+                    val base = run(Mode.OFF, null)
+                    if (targets.size == 1) {
+                        check(base.result == truth && base.spent == 0)
+                        immediate++
+                        continue
+                    }
+                    // Конфликт с открытой строкой отсекается до выбора первого вопроса.
+                    incompatible += library.size - choices.size
+                    library.firstOrNull { it !in choices }?.let {
+                        val ignored = run(Mode.EARLY, it)
+                        check(ignored.result == base.result && ignored.spent == base.spent && !ignored.refuted)
+                    }
+                    for (hint in choices) {
+                        val repeated = hint.rule == truth.id
+                        val suggested = run(Mode.EARLY, hint)
+                        val guarded = run(Mode.GUARD, hint)
+                        if (base.result != null && limit == 1) check(guarded.result == base.result)
+                        early.record(base, suggested, repeated)
+                        guard.record(base, guarded, repeated)
+                    }
+                }
+            }
+        }
+        check(early.same + immediate == starts.size * rules.size)
+        check(early.pairs + incompatible == early.same * library.size)
+        val pairs = if (n == 3) 422 else 36414
+        val shift = if (n == 3) 0 else 1472
+        val repeat = if (n == 3) 0 else 156
+        check(immediate == 16 && early.pairs == pairs && guard.pairs == pairs)
+        if (limit == 1) {
+            check(early.gained == shift && early.lost == shift && early.repeatedGain == repeat)
+            check(guard.gained == 0 && guard.lost == 0)
+        } else {
+            check(early.baseSolved == pairs && early.lost == 0 && guard.lost == 0)
+            check(early.saved == shift && early.extra == shift && early.repeatedSaved == repeat)
+            check(guard.saved == early.saved && guard.extra == early.extra)
+        }
+        println("Входов $n, лимит $limit, сразу $immediate, несовместимых $incompatible, ранний ход · $early")
+        println("Входов $n, лимит $limit, с защитой · $guard")
+    }
 }
