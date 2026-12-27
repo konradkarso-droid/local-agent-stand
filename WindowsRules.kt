@@ -18,8 +18,8 @@ internal data class Example(val inputs: List<Int>, val expected: Int) {
 }
 
 /** А идёт от входов, Б восстанавливает ограничения от цели. См. program_build.fits. */
-internal class Formula private constructor(val id: String, private val root: Term) {
-    private class Term(val symbol: Char, val left: Term? = null, val right: Term? = null) {
+internal class Formula private constructor(val id: String, val root: Term) {
+    class Term(val symbol: Char, val left: Term? = null, val right: Term? = null) {
         fun value(x: List<Int>): Int = when (symbol) {
             '+' -> left!!.value(x) + right!!.value(x)
             '-' -> left!!.value(x) - right!!.value(x)

@@ -1,0 +1,163 @@
+package com.uroboros.will.tasks
+
+import com.uroboros.memory.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.awt.Component
+import java.awt.Dialog
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import javax.swing.*
+
+/** A reference to the selected snapshot, never copied to the order journal or the model. */
+internal data class MemoryLink(val file: Path, val sha: String, val counts: String)
+
+/** One click authorises one fixed local reader. Only data goes through stdin.
+ * The selected directory is never used for code, working directory or imports. */
+internal class MemoryRead(private val file: Path, private val sha: String?, private val query: String) {
+    private val id = UUID.randomUUID().toString()
+    private val name = "WindowsMemory"
+    private val process = ActionType.EXTERNAL_PROCESS
+    private val grant = TaskAuthorization.grantedByHuman(process, name, id, "local-window", lifetimeMs = 60_000)
+    private val used = java.util.concurrent.atomic.AtomicBoolean()
+    @Volatile private var running: Process? = null
+    @Volatile private var stopped = false
+
+    fun cancel() {
+        stopped = true
+        running?.destroyForcibly()
+    }
+
+    fun run(): JSONObject {
+        check(used.compareAndSet(false, true))
+        require(!file.toString().startsWith("\\\\") && file.isAbsolute && Files.isRegularFile(file) &&
+            file == file.toRealPath() && !Files.isSymbolicLink(file))
+        val root = ChainProcess().verifiedImage { check(!stopped) }
+        val request = ActionRequest(process, name, provenance = ActionProvenance.USER,
+            crossesDeviceBoundary = false, isReversible = true, taskSessionId = id)
+        check(!stopped && grant.covers(process, name, id, System.currentTimeMillis()))
+        check(ActionGate.evaluate(request, authorization = grant).result == GateResult.ALLOW)
+        val proc = ProcessBuilder(root.resolve("runtime/python.exe").toString(),
+            "-I", "-B", "-S", "-X", "utf8", root.resolve("windows_memory.py").toString())
+            .directory(root.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        running = proc
+        try {
+            check(!stopped)
+            val limit = 64 * 1024
+            val output = java.util.concurrent.CompletableFuture.supplyAsync {
+                proc.inputStream.use { it.readNBytes(limit + 1) }
+            }
+            proc.outputStream.bufferedWriter(Charsets.UTF_8).use {
+                it.write(JSONArray().put(file.toString()).put(sha ?: JSONObject.NULL).put(query).toString())
+            }
+            check(proc.waitFor(60, TimeUnit.SECONDS) && proc.exitValue() == 0 && !stopped)
+            val data = output.get(2, TimeUnit.SECONDS)
+            require(data.size in 1..limit)
+            return JSONObject(data.toString(Charsets.UTF_8)).also {
+                val digest = it.getString("sha")
+                require(digest.matches(Regex("[a-f0-9]{64}")) && (sha == null || sha == digest))
+                require(it.getJSONArray("rows").length() <= if (sha == null) 0 else 10)
+            }
+        } finally {
+            if (proc.isAlive) proc.destroyForcibly()
+            running = null
+        }
+    }
+}
+
+internal class MemoryWizard {
+    private var link: MemoryLink? = null
+
+    fun open(parent: Component, skin: Skin) = with(skin) {
+        val title = t("Память телефона", "Phone memory")
+        fun read(file: Path, sha: String? = null, query: String = ""): JSONObject? {
+            val reader = MemoryRead(file, sha, query)
+            val cancel = t("Отмена", "Cancel")
+            val box = JOptionPane(t("Проверяю локальную копию…", "Checking the local copy…"),
+                JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, arrayOf(cancel), cancel)
+            val progress = box.createDialog(parent, title)
+            progress.modalityType = Dialog.ModalityType.APPLICATION_MODAL
+            var finished = false
+            val worker = object : SwingWorker<JSONObject, Unit>() {
+                override fun doInBackground() = reader.run()
+                override fun done() { finished = true; progress.dispose() }
+            }
+            worker.execute()
+            progress.isVisible = true
+            progress.dispose()
+            if (!finished || box.value == cancel) {
+                reader.cancel()
+                return null
+            }
+            return try { worker.get() } catch (_: Exception) {
+                if (sha != null) link = null
+                JOptionPane.showMessageDialog(parent, t(
+                    "Не удалось сверить файл или запустить локальное чтение. Нужна отдельная копия базы памяти v36 без WAL и комплект Windows. Сделайте свежую выгрузку.",
+                    "Could not verify or read the file. Use a fresh standalone v36 memory export without WAL and the Windows package."),
+                    title, JOptionPane.WARNING_MESSAGE)
+                null
+            }
+        }
+
+        fun sheet(body: String, options: Array<String>): Int {
+            val area = JTextArea(body, 11, 45).apply {
+                font = face(14)
+                lineWrap = true
+                wrapStyleWord = true
+                isEditable = false
+                caretPosition = 0
+                margin = java.awt.Insets(8, 10, 8, 10)
+            }
+            text(area)
+            return JOptionPane.showOptionDialog(parent, JScrollPane(area), title, JOptionPane.DEFAULT_OPTION,
+                JOptionPane.PLAIN_MESSAGE, null, options, options.last())
+        }
+
+        val close = t("Закрыть", "Close")
+        val current = link
+        if (current != null) {
+            when (sheet(current.counts + "\n\n" + t(
+                "Поиск запускает локальное чтение ещё раз и сверяет файл. До 10 совпадений, по 320 знаков. Модель и чат их не получают.",
+                "Search verifies the file again using the local reader. Up to 10 matches, 320 characters each. No model or chat access."),
+                arrayOf(t("Найти", "Search"), t("Отключить", "Disconnect"), close))) {
+                1 -> { link = null; return@with }
+                0 -> {
+                    val q = JOptionPane.showInputDialog(parent, t("Фрагмент текста до 120 знаков", "Text up to 120 characters"),
+                        title, JOptionPane.QUESTION_MESSAGE)?.trim() ?: return@with
+                    if (q.length !in 1..120) return@with
+                    val rows = read(current.file, current.sha, q)?.getJSONArray("rows") ?: return@with
+                    val result = (0 until rows.length()).joinToString("\n\n") { i ->
+                        val r = rows.getJSONArray(i)
+                        "#${r.getLong(0)}  ·  ${r.getString(1)}  ·  ${r.optString(2, "—")}\n${r.getString(3)}"
+                    }
+                    sheet(result.ifBlank { t("Совпадений нет", "No matches") }, arrayOf(close))
+                }
+            }
+            return@with
+        }
+        if (sheet(t(
+            "1   На телефоне удерживайте «Сохранить». Скопируйте на этот ПК только uroboros_memory_backup_….db.\n\n2   Выберите файл. Один запуск встроенного Python проверит SQLite, версию и связи только для чтения. До 1 ГиБ и 60 секунд.\n\n3   После сверки решите, подключать ли поиск до закрытия окна. Без переноса чатов, записи и передачи модели.",
+            "1   Long press «Сохранить» on the phone. Copy only uroboros_memory_backup_….db to this PC.\n\n2   Choose the file. One run of the bundled Python checks SQLite, version and links read-only. Up to 1 GiB and 60 seconds.\n\n3   Decide whether to connect search until the window closes. No chat import, writes or model access."),
+                arrayOf(t("Выбрать файл…", "Select file…"), close)) != 0) return@with
+        val chooser = JFileChooser().apply {
+            dialogTitle = title
+            fileFilter = javax.swing.filechooser.FileNameExtensionFilter("SQLite", "db")
+            isAcceptAllFileFilterUsed = false
+        }
+        if (chooser.showDialog(parent, t("Проверить копию", "Check copy")) != JFileChooser.APPROVE_OPTION) return@with
+        val file = chooser.selectedFile.toPath()
+        val preview = read(file) ?: return@with
+        val sha = preview.getString("sha")
+        val counts = listOf("${file.fileName}   ·   v36", "SHA-256  $sha", "",
+            t("Записей", "Entries") + "   " + preview.getLong("entries"),
+            t("Вердиктов", "Verdicts") + "   " + preview.getLong("verdicts"),
+            t("Вердиктов без одной или обеих записей", "Verdicts missing records") + "   " + preview.getLong("missing")
+        ).joinToString("\n")
+        if (sheet(counts + "\n\n" + t("Поиск откроется из этого же меню. Авторство сохранено как в файле.",
+                "Reopen this menu to search. Speaker labels are preserved as stored."),
+                arrayOf(t("Подключить до закрытия окна", "Connect for this session"), close)) == 0)
+            link = MemoryLink(file, sha, counts)
+    }
+}

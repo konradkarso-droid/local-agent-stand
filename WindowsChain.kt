@@ -125,7 +125,8 @@ internal class JournalFailure(cause: Exception) : Exception(cause)
 /** No shell or commands from the dialogue. The shipped JAR pins the private runtime and worker. */
 internal class ChainProcess(
     private val cycle: WindowCycle = WindowCycle(),
-    continuation: OrderJournal.Ticket? = null
+    continuation: OrderJournal.Ticket? = null,
+    private val onStage: (Stage) -> Unit = {}
 ) {
     @Volatile var ticket: OrderJournal.Ticket? = continuation
         private set
@@ -207,7 +208,7 @@ internal class ChainProcess(
         return true
     }
 
-    private fun verifiedImage(checkpoint: () -> Unit): Path {
+    internal fun verifiedImage(checkpoint: () -> Unit): Path {
         require(System.getProperty("os.name").startsWith("Windows"))
         val jar = Path.of(javaClass.protectionDomain.codeSource.location.toURI()).toRealPath()
         val root = jar.parent.resolve("sandbox")
@@ -241,8 +242,10 @@ internal class ChainProcess(
     fun <T : Any> execute(confirmed: ConfirmedOrder<T>, deadline: Long? = null): T {
         val sequence = checkNotNull(steps)
         sequence.expect(confirmed)
+        if (confirmed.order is CalculatorOrder) onStage(Stage.GATE)
         return cycle.once({ runWorker(confirmed, deadline, sequence) }) { reply ->
             ensureActive()
+            if (confirmed.order is CalculatorOrder) onStage(Stage.CHECK)
             sequence.verify(confirmed, reply)
         }
     }
@@ -271,6 +274,7 @@ internal class ChainProcess(
             ensureActive()
             checkTime()
             payload = sequence.start(confirmed)
+            if (confirmed.order is CalculatorOrder) onStage(Stage.RUN)
             ensureActive()
             checkTime()
             ProcessBuilder(root.resolve("runtime/python.exe").toString(), "-I", "-B", "-S",

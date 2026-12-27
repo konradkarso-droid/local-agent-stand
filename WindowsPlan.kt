@@ -48,16 +48,19 @@ private class Planning {
     val waiting get() = detail
 }
 
-private val ink = Color(0x153539)
-private val teal = Color(0x09655F)
-private val paper = Color(0xF5F9F8)
-private val muted = Color(0x426466)
-private fun font(size: Int, bold: Boolean = false) =
-    Font(if (System.getProperty("os.name").startsWith("Windows")) "Segoe UI" else "Dialog",
-        if (bold) Font.BOLD else Font.PLAIN, size)
-
-private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLayout(0, 16)) {
+internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLayout(0, 12)) {
+    val skin = Skin()
+    private val brand = JLabel()
+    private val subtitle = JLabel()
+    private val footer = JLabel()
+    val language = JButton()
+    val theme = JButton()
+    val tools = JButton()
+    private val memory = MemoryWizard()
+    private val history = mutableListOf<Pair<String, String>>()
+    private fun t(ru: String, en: String) = skin.t(ru, en)
     val log = JTextPane()
+    val workspace = Workspace(skin, log)
     val field = JTextField()
     val send = JButton("Отправить")
     val reset = JButton("Новая задача")
@@ -71,6 +74,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
     private val save = JButton("Сохранить программу…").apply { isVisible = false }
     private var ready: VerifiedCalculation? = null
     private var original: Original? = null
+    @Volatile private var generation = 0L
     private var active: ChainProcess? = null
     private var pendingTicket: OrderJournal.Ticket? = null
     private var alternative: Path? = null
@@ -78,38 +82,50 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
     private fun chooseJournal(saveReceipt: Boolean): Path? {
         val chooser = JFileChooser().apply {
             fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-            dialogTitle = if (saveReceipt) "Журнал недоступен. Где сохранить квитанции до закрытия окна?"
-                else "Выбери папку с квитанциями Alexander-orders"
+            dialogTitle = if (saveReceipt) t("Журнал недоступен. Где сохранить квитанции до закрытия окна?", "Journal unavailable. Where should receipts go during this session?")
+                else t("Выбери папку с квитанциями Alexander-orders", "Select the Alexander-orders receipt folder")
         }
-        val confirm = if (saveReceipt) "Сохранять здесь" else "Читать здесь"
+        val confirm = if (saveReceipt) t("Сохранять здесь", "Save here") else t("Читать здесь", "Read here")
         return if (chooser.showDialog(this, confirm) == JFileChooser.APPROVE_OPTION)
             chooser.selectedFile.toPath() else null
     }
 
     init {
-        background = paper
-        border = EmptyBorder(22, 26, 22, 26)
-        preferredSize = Dimension(790, 650)
-        val top = JPanel(BorderLayout(20, 0)).apply { isOpaque = false }
-        top.add(JLabel("Александр").apply { font = font(26, true); foreground = ink }, BorderLayout.WEST)
-        top.add(JLabel("КУЗНИЦА").apply { font = font(13, true); foreground = teal })
-        top.add(JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply {
-            isOpaque = false
-            add(model)
-            add(probe)
-            add(save)
-            add(reset)
+        border = EmptyBorder(15, 20, 13, 20)
+        preferredSize = Dimension(1080, 720)
+        val top = flat(BorderLayout(8, 0))
+        top.add(Mark(skin), BorderLayout.WEST)
+        top.add(flat(GridLayout(2, 1)).apply { add(brand); add(subtitle) })
+        top.add(flat(FlowLayout(FlowLayout.RIGHT, 6, 4)).apply {
+            add(save); add(tools); add(language); add(theme); add(reset)
         }, BorderLayout.EAST)
+        tools.addActionListener {
+            val menu = JPopupMenu()
+            fun item(name: String, enabled: Boolean, action: () -> Unit) {
+                menu.add(JMenuItem(name).apply {
+                    isEnabled = enabled
+                    foreground = skin.ink
+                    background = skin.panel
+                    addActionListener { action() }
+                })
+            }
+            item(t("Память телефона…", "Phone memory…"), active == null) { memory.open(this, skin) }
+            item(model.text, model.isEnabled) { model.doClick() }
+            item(probe.text, probe.isEnabled) { probe.doClick() }
+            menu.show(tools, 0, tools.height)
+        }
+        language.addActionListener { skin.english = !skin.english; restyle() }
+        theme.addActionListener { skin.dark = !skin.dark; restyle() }
         probe.addActionListener { offerFalcon() }
         model.addActionListener {
             if (active != null || ready != null || chain.active || calculator.active || planning.waiting) return@addActionListener
             val chooser = JFileChooser().apply {
                 fileSelectionMode = JFileChooser.FILES_ONLY
-                dialogTitle = "Выбери скачанный GGUF для Александра и суда"
-                fileFilter = javax.swing.filechooser.FileNameExtensionFilter("Модель GGUF", "gguf")
+                dialogTitle = t("Выбери скачанный GGUF для Александра и суда", "Select the local GGUF for Alexander and the Court")
+                fileFilter = javax.swing.filechooser.FileNameExtensionFilter(t("Модель GGUF", "GGUF model"), "gguf")
                 isAcceptAllFileFilterUsed = false
             }
-            if (chooser.showDialog(this, "Выбрать и запомнить") == JFileChooser.APPROVE_OPTION) {
+            if (chooser.showDialog(this, t("Выбрать и запомнить", "Select and remember")) == JFileChooser.APPROVE_OPTION) {
                 study.leaveTopic()
                 val path = chooser.selectedFile.toPath()
                 work("Читаю заголовок и считаю SHA-256…", { worker ->
@@ -121,9 +137,9 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
             val result = ready ?: return@addActionListener
             val chooser = JFileChooser().apply {
                 fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-                dialogTitle = "Где создать новую папку с программой?"
+                dialogTitle = t("Где создать новую папку с программой?", "Where should I create the program folder?")
             }
-            if (chooser.showDialog(this, "Создать здесь") == JFileChooser.APPROVE_OPTION) {
+            if (chooser.showDialog(this, t("Создать здесь", "Create here")) == JFileChooser.APPROVE_OPTION) {
                 val path = chooser.selectedFile.toPath()
                 val source = original
                 work("Готовлю папку программы", { Delivery.save(result, path, it, source) },
@@ -139,30 +155,16 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
         }
         add(top, BorderLayout.NORTH)
         log.isEditable = false
-        log.background = Color.WHITE
         log.border = EmptyBorder(16, 20, 16, 20)
-        log.accessibleContext.accessibleName = "Диалог о проекте"
-        add(JScrollPane(log).apply {
-            border = BorderFactory.createLineBorder(Color(0xC5DAD6))
-            verticalScrollBar.unitIncrement = 18
-        })
-        val bottom = JPanel(BorderLayout(0, 9)).apply { isOpaque = false }
-        status.font = font(14, true)
-        status.foreground = teal
+        add(workspace)
+        val bottom = flat(BorderLayout(0, 7))
         status.labelFor = field
         bottom.add(status, BorderLayout.NORTH)
-        val row = JPanel(BorderLayout(10, 0)).apply { isOpaque = false }
-        field.font = font(17)
-        field.margin = Insets(9, 10, 9, 10)
-        field.foreground = ink
+        val row = flat(BorderLayout(8, 0))
         row.add(field)
-        send.font = font(15, true)
-        send.foreground = teal
-        reset.font = font(14)
         row.add(send, BorderLayout.EAST)
         bottom.add(row)
-        bottom.add(JLabel("Переписка остаётся в окне. Пробу модели запускаю только с разрешения.")
-            .apply { foreground = muted; font = font(13) }, BorderLayout.SOUTH)
+        bottom.add(footer, BorderLayout.SOUTH)
         add(bottom, BorderLayout.SOUTH)
         field.addActionListener { submit() }
         send.addActionListener { submit() }
@@ -170,17 +172,69 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
         startOver()
     }
 
+    private fun prompt() = when {
+        ready != null -> t("Выбери папку или начни новую задачу", "Choose a folder or start a new task")
+        calculator.active || chain.active || planning.waiting ->
+            t("Продолжи или напиши «Отмена»", "Continue in Russian or type «Отмена» to cancel")
+        else -> t("Опиши задачу", "Describe the task in Russian")
+    }
+
+    private fun restyle() = with(skin) {
+        background = ground
+        brand.text = t("Александр", "Alexander")
+        brand.foreground = ink
+        brand.font = face(19, true)
+        subtitle.text = t("К У З Н И Ц А", "F O R G E")
+        subtitle.font = face(11, true)
+        subtitle.foreground = accent
+        button(language, t("EN", "RU"))
+        button(theme, t(if (dark) "Светлая" else "Тёмная", if (dark) "Light" else "Dark"))
+        button(tools, t("Меню", "Menu"))
+        button(save, t("Сохранить…", "Save…"), true)
+        button(reset, if (this@Window.active == null) t("Новая задача", "New task") else t("Остановить", "Stop"))
+        button(send, t("Отправить", "Send"), true)
+        model.text = t("Выбрать GGUF…", "Choose GGUF…")
+        probe.text = t("Проба на RTX", "Test on RTX")
+        footer.text = t("Диалог остаётся в этом окне. Запуск модели только с разрешения.",
+            "The conversation stays in this window. Project dialogue and reports are in Russian.")
+        footer.font = face(12)
+        footer.foreground = muted
+        status.font = face(14, true)
+        status.foreground = accent
+        if (this@Window.active == null) status.text = prompt()
+        text(field)
+        field.font = face(16)
+        field.border = BorderFactory.createCompoundBorder(frame(), EmptyBorder(10, 12, 10, 12))
+        log.accessibleContext.accessibleName = t("Диалог о проекте", "Project conversation")
+        workspace.refresh()
+        val pos = log.caretPosition
+        log.text = ""
+        introduction()
+        history.forEach { (who, message) -> render(who, message) }
+        log.caretPosition = pos.coerceAtMost(log.document.length)
+        val frame = SwingUtilities.getWindowAncestor(this@Window) as? JFrame
+        val version = System.getProperty("alexander.core")?.takeIf { it.matches(Regex("[a-f0-9]{40}")) }
+        frame?.title = brand.text + t(" · Кузница", " · Forge") + (version?.let { " · " + it.take(8) } ?: "")
+        revalidate()
+        repaint()
+    }
+
     private fun write(label: String, text: String) {
+        history.add(label to text)
+        render(label, text)
+    }
+
+    private fun render(label: String, text: String) {
         fun append(value: String, heading: Boolean) {
             val attributes = SimpleAttributeSet()
-            StyleConstants.setFontFamily(attributes, font(16).family)
+            StyleConstants.setFontFamily(attributes, face(16).family)
             StyleConstants.setFontSize(attributes, if (heading) 14 else 16)
             StyleConstants.setBold(attributes, heading)
-            StyleConstants.setForeground(attributes, if (heading) teal else ink)
+            StyleConstants.setForeground(attributes, if (heading) skin.accent else skin.ink)
             log.styledDocument.insertString(log.document.length, value, attributes)
         }
         val offset = log.document.length
-        append("$label\n", true)
+        append((if (label == "Вы") t("Вы", "You") else t("Александр", "Alexander")) + "\n", true)
         append("$text\n\n", false)
         log.caretPosition = offset
     }
@@ -190,6 +244,9 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
         if (active == null) runCatching { pendingTicket?.cancelIfPending() }
         pendingTicket = null
         active = null
+        generation++
+        workspace.pace.abort()
+        workspace.showBuild(null)
         chain.clear()
         calculator.clear()
         ready = null
@@ -219,19 +276,23 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
             write("Александр", "Не могу проверить этот файл. Выбери локальный GGUF Falcon-H1 заново.")
             return
         }
-        val plan = "Файл — ${saved.path}\nSHA-256 — ${saved.sha256}\n\n" +
+        val plan = if (skin.english) "File — ${saved.path}\nSHA-256 — ${saved.sha256}\n\n" +
+            "Verify the file and test «Once upon a time» once in the Sandbox on RTX 3060. " +
+            "Up to 8 tokens and two minutes including verification. Temperature may be unavailable. " +
+            "Stop on a thermal alarm. No network, retry or chat data. Record duration and token count or stop reason."
+        else "Файл — ${saved.path}\nSHA-256 — ${saved.sha256}\n\n" +
             "Сверю файл и проверю один запрос «Once upon a time» в Песочнице.\n" +
             "Только RTX 3060, до 8 токенов и двух минут вместе с проверкой.\n" +
             "Показания температуры могут быть недоступны. При аварийном сигнале остановлюсь.\n" +
             "Без сети и повтора. Переписку модели не передам. Запишу длительность и число токенов или причину остановки."
-        val options = arrayOf("Запустить один раз", "Отмена")
+        val options = arrayOf(t("Запустить один раз", "Run once"), t("Отмена", "Cancel"))
         val details = JTextArea(plan, 10, 52).apply {
             isEditable = false
             lineWrap = true
             wrapStyleWord = true
             caretPosition = 0
         }
-        if (JOptionPane.showOptionDialog(this, JScrollPane(details), "Проба Falcon-H1 на RTX 3060",
+        if (JOptionPane.showOptionDialog(this, JScrollPane(details), t("Проба Falcon-H1 на RTX 3060", "Test Falcon-H1 on RTX 3060"),
                 JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]) != 0) {
             write("Александр", "Проба отменена. Движок не запускал.")
             return
@@ -245,22 +306,24 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
 
     private fun startOver() {
         if (!cancel()) return
-        reset.text = "Новая задача"
         updateModelButton()
         send.isEnabled = true
         field.isEnabled = true
-        log.text = ""
+        history.clear()
         field.text = ""
-        status.text = "Опиши задачу"
-        write("Александр", "Могу собрать калькулятор, обсудить проект или проверить расчёт.\n\n" +
-            "«Сделай мне калькулятор стоимости заказа»\n" +
-            "«Исправь калькулятор»\n" +
-            "«Исследуй себя»\n" +
-            "«Создай приложение для заметок на компьютере»\n" +
-            "«Умножь число на три, затем прибавь пять»\n\n" +
-            "Перед расчётом покажу план и спрошу разрешение. " +
-            "Чтобы узнать итог без повтора, напиши «Последний заказ» или «Квитанция» с номером.")
+        restyle()
+        log.caretPosition = 0
         field.requestFocusInWindow()
+    }
+
+    private fun introduction() {
+        render("Александр", t("Могу собрать калькулятор, обсудить проект или проверить расчёт.",
+            "I can build a calculator, discuss a project or check a calculation. Try a Russian example.") +
+            "\n\n«Сделай мне калькулятор стоимости заказа»\n«Исправь калькулятор»\n" +
+            "«Исследуй себя»\n«Создай приложение для заметок на компьютере»\n" +
+            "«Умножь число на три, затем прибавь пять»\n\n" +
+            t("Перед расчётом покажу план и спрошу разрешение. Итог без повтора — «Последний заказ».",
+                "I will ask for approval before running. For a receipt without a rerun, type «Последний заказ»."))
     }
 
     private fun <T> work(
@@ -270,21 +333,35 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
         success: (T) -> String
     ) {
         val alternativeFolder = alternative
-        val worker = ChainProcess(continuation = continuation)
+        val order = approval?.order as? CalculatorOrder
+        val saving = continuation != null
+        val build = order != null || saving
+        val pace = workspace.pace
+        if (build) {
+            val v = if (order != null) BuildView(Stage.GATE, order.labels, order.formula, order.parent != null)
+                else checkNotNull(workspace.view)
+            pace.begin(v.repair, saving)
+            workspace.showBuild(v.copy(stage = checkNotNull(pace.read()).step, state = BuildView.State.ACTIVE))
+        }
+        val observer = ++generation
+        fun record(step: Stage?) = synchronized(pace) {
+            if (build && generation == observer) pace.advance(step)
+        }
+        val worker = ChainProcess(continuation = continuation, onStage = ::record)
         active = worker
         updateModelButton()
         field.isEnabled = false
         send.isEnabled = false
-        reset.text = "Остановить"
+        reset.text = t("Остановить", "Stop")
         save.isEnabled = false
         status.text = title
         object : SwingWorker<T, Unit>() {
             override fun doInBackground(): T {
-                if (approval == null) return run(worker)
+                if (approval == null) return run(worker).also { record(null) }
                 val book = try {
                     alternativeFolder?.let { OrderJournal.selected(it, protectedFolder) } ?: journal()
                 } catch (e: Exception) { throw JournalFailure(e) }
-                return worker.recorded(book, approval) { run(worker) }
+                return worker.recorded(book, approval) { run(worker) }.also { record(null) }
             }
             override fun done() {
                 if (active !== worker) return
@@ -293,7 +370,12 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
                     val result = get()
                     if (approval?.kind?.delivery == true)
                         pendingTicket = checkNotNull(worker.ticket)
-                    success(result)
+                    success(result).also {
+                        if (build) {
+                            workspace.showBuild(checkNotNull(workspace.view).copy(stage = Stage.SAVE,
+                                state = if (saving) BuildView.State.DONE else BuildView.State.WAIT))
+                        }
+                    }
                 } catch (e: java.util.concurrent.ExecutionException) {
                     if (e.cause is LocalWeights.AdapterSelected)
                         "Это накладка LoRA. Выбери основной файл модели. Предыдущий выбор сохранён."
@@ -335,18 +417,20 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
                     Thread.currentThread().interrupt()
                     "Расчёт прерван."
                 }
+                if (build && workspace.view?.state == BuildView.State.ACTIVE) {
+                    val v = checkNotNull(workspace.view)
+                    workspace.showBuild(v.copy(stage = pace.read()?.step ?: v.stage,
+                        state = BuildView.State.STOP, reason = message))
+                    pace.abort()
+                }
                 val number = worker.ticket?.let { "\nНомер заказа — ${it.id}" }.orEmpty()
                 val warning = if (worker.journalWarning)
                     "\nНе смог дописать квитанцию. Проверь папку вручную." else ""
                 write("Александр", message + number + warning)
                 updateModelButton()
                 save.isEnabled = true
-                status.text = when {
-                    ready != null -> "Выбери папку или начни новую задачу"
-                    calculator.active -> "Введи пример или напиши «Отмена»"
-                    else -> "Опиши задачу"
-                }
-                reset.text = "Новая задача"
+                status.text = prompt()
+                reset.text = t("Новая задача", "New task")
                 field.isEnabled = ready == null
                 send.isEnabled = ready == null
                 field.requestFocusInWindow()
@@ -362,6 +446,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
         if (text.isNotEmpty()) write("Вы", text.take(1600))
         val idle = !planning.waiting && !chain.active && !calculator.active
         val query = text.lowercase().trimEnd('.', '?', '!')
+        if (idle && workspace.view != null) workspace.showBuild(null)
         if (idle && query in setOf("проба на rtx", "попробуй модель на rtx", "проверь генерацию на rtx")) {
             offerFalcon()
             return
@@ -397,7 +482,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
             study.leaveTopic()
             val chooser = JFileChooser().apply {
                 fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-                dialogTitle = "Укажи папку выданного калькулятора"
+                dialogTitle = t("Укажи папку выданного калькулятора", "Select a delivered calculator folder")
             }
             if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
                 write("Александр", "Проверка отменена.")
@@ -405,7 +490,7 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
             }
             val path = chooser.selectedFile.toPath()
             work("Сверяю квитанцию и исходники", { Original.read(path) }) { snapshot ->
-                calculator.repair(snapshot).text
+                calculator.repair(snapshot).text.also { workspace.showBuild(calculator.view()) }
             }
             return
         }
@@ -414,7 +499,8 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
             study.leaveTopic()
             updateModelButton()
             write("Александр", build.text)
-            status.text = if (calculator.active) "Продолжи или напиши «Отмена»" else "Опиши задачу"
+            status.text = prompt()
+            if (build.permit == null) workspace.showBuild(calculator.view())
             if (build.permit != null) {
                 val series = build.run()
                 work("Проверяю калькулятор", { series.execute(it) }, build.permit,
@@ -455,12 +541,13 @@ private class Window(private val journal: () -> OrderJournal) : JPanel(BorderLay
             }
             return
         }
-        status.text = if (planning.waiting || chain.active) "Уточни условие или напиши «Отмена»" else "Опиши задачу"
+        status.text = prompt()
         field.requestFocusInWindow()
     }
 }
 
 private fun smokeTest() {
+    checkPace()
     checkWindowCycle()
     checkOrderSteps()
     checkJournal()
@@ -512,6 +599,22 @@ private fun smokeTest() {
         panel.field.postActionEvent()
     }
     check("План калькулятора" in panel.log.text)
+    check(panel.workspace.view?.stage == Stage.PLAN)
+    val map = FormulaMap(panel.skin) { file, part ->
+        check(file == 2 && part == "(цена * количество)")
+    }
+    map.bind(checkNotNull(panel.workspace.view))
+    check(map.componentCount == 5)
+    map.components.filterIsInstance<JButton>().single { it.text == "×" }.doClick()
+    panel.workspace.select(Stage.RULE)
+    val visible = panel.log.text
+    panel.theme.doClick()
+    check(panel.log.text == visible && panel.skin.dark)
+    panel.language.doClick()
+    check(panel.skin.english && panel.reset.text == "New task" && panel.send.text == "Send" && "План калькулятора" in panel.log.text)
+    panel.language.doClick()
+    panel.theme.doClick()
+    panel.workspace.select(null)
     panel.field.text = "Отмена"
     panel.send.doClick()
     check("Заказ отменён" in panel.log.text)
@@ -652,7 +755,7 @@ fun main(args: Array<String>) {
             override fun windowClosing(event: WindowEvent) { content.cancel() }
         })
         window.contentPane = content
-        window.minimumSize = Dimension(680, 460)
+        window.minimumSize = Dimension(740, 590)
         window.pack()
         window.setLocationRelativeTo(null)
         window.isVisible = true
