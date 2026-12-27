@@ -66,6 +66,16 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
     private var source: Original? = null
     private var failure: Example? = null
     val active get() = phase != Phase.IDLE
+    fun view(): BuildView? {
+        val step = when (phase) {
+            Phase.IDLE -> return null
+            Phase.NAMES -> Stage.INPUT
+            Phase.CONFIRM -> Stage.PLAN
+            Phase.CONTROL -> Stage.PLAN
+            else -> Stage.RULE
+        }
+        return BuildView(step, names.toList(), selected, source != null, reason = phase.name)
+    }
     val awaitingRows get() = phase == Phase.OPEN || phase == Phase.CONTROL
     data class Reply(val text: String, val permit: ConfirmedOrder<VerifiedCalculation>? = null,
                      val before: ConfirmedOrder<Boolean>? = null, val original: Original? = null) {

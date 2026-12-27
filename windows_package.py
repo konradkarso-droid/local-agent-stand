@@ -57,6 +57,10 @@ def sandbox(root, jar):
     if denied.returncode != 2 or denied.stdout.strip() not in {
             b"BLOCKED DRIVER", b"BLOCKED CARD", b"BLOCKED HEAT", b"BLOCKED FILE"}:
         raise RuntimeError("Отказ для неподтверждённой модели не прошёл проверку.")
+    # Fixed local reader is covered by the same manifest as the embedded interpreter.
+    shutil.copyfile(start.ROOT / "windows_memory.py", image / "windows_memory.py")
+    subprocess.run([sys.executable, "-B", start.ROOT / "tests/test_windows_memory.py",
+                    image / "runtime/python.exe", image / "windows_memory.py"], check=True, timeout=90)
     entries = "".join(f"{forge.digest(p)}  {p.relative_to(image).as_posix()}\n"
                       for p in sorted(image.rglob("*")) if p.is_file() and p.parent != image / "engine")
     with zipfile.ZipFile(jar, "a") as archive:
