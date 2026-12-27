@@ -196,6 +196,7 @@ private fun transfer(n: Int) {
         check(identified.id == previousRule.id)
         Hint(version, identified.id)
     }
+    val spectrum = RepeatStudy(n, previous, rules)
     val starts = listOf(listOf(1, 1, 1, 1), listOf(1, 2, 0, 1), listOf(4, 2, 3, 1), listOf(2, -1, 2, 0))
     val held = listOf(-7, 11, 13, -17).take(n)
     for (limit in 1..2) {
@@ -209,6 +210,7 @@ private fun transfer(n: Int) {
                 val initial = CalculatorBoards.start(n, listOf(Example(x, answer)))
                 check(initial.rules == targets)
                 val choices = library.filter { hint -> targets.any { it.id == hint.rule } }
+                val decisions = if (limit == 1) choices.associateWith { spectrum.choose(it.rule, x, answer) } else emptyMap()
                 for (truth in targets) {
                     fun run(mode: Mode, hint: Hint?): Trial {
                         val t = Trial(version, n, limit, hint, mode, initial)
@@ -243,6 +245,8 @@ private fun transfer(n: Int) {
                         val guarded = run(Mode.GUARD, hint)
                         if (base.result != null && limit == 1) check(guarded.result == base.result)
                         early.record(base, suggested, repeated)
+                        if (limit == 1) spectrum.score(decisions.getValue(hint), repeated,
+                            base.result != null, suggested.result != null)
                         guard.record(base, guarded, repeated)
                     }
                 }
@@ -255,6 +259,7 @@ private fun transfer(n: Int) {
         val repeat = if (n == 3) 0 else 156
         check(immediate == 16 && early.pairs == pairs && guard.pairs == pairs)
         if (limit == 1) {
+            spectrum.report(pairs)
             check(early.gained == shift && early.lost == shift && early.repeatedGain == repeat)
             check(guard.gained == 0 && guard.lost == 0)
         } else {
