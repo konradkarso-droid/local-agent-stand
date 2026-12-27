@@ -12,7 +12,7 @@ import forge_setup as forge
 
 
 REVISION = forge.REVISION
-SOURCES = "022d242ccc83fe76b549b79ddfc2cd1f71c102584f174c208822dd42681384f9"
+SOURCES = "e976fc869059bc7af3ad83154d53c79929dcc03e60922ca105a2f3bea60c7eb4"
 JSON_SHA = "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed"
 SRC = "app/src/main/java/com/uroboros"
 MODELS = ("gguf_lib/src/main/java", "whisper_lib/src/main/java")

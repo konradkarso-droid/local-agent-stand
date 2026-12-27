@@ -64,6 +64,19 @@ def sandbox(root, jar):
     return image
 
 
+def check_model_contract(root, kotlin, env, jars):
+    # Проверяем классы именно из поставляемых JAR. Исполнитель с заданными
+    # ответами собирается отдельно и не попадает в каталог приложения.
+    probe = root / "model-test.jar"
+    cp = os.pathsep.join(str(p) for p in sorted(jars.glob("*.jar")))
+    subprocess.run(["java", "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", str(kotlin / "lib/*"),
+                    "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", kotlin,
+                    "-cp", cp, "-d", probe, start.ROOT / "tests/PortableModel.kt"],
+                   env=env, check=True, timeout=120)
+    subprocess.run(["java", "-Xmx384m", "-Dfile.encoding=UTF-8", "-cp", cp + os.pathsep + str(probe),
+                    "checks.PortableModelKt"], env=env, check=True, timeout=30)
+
+
 def build():
     start.STATE.mkdir(exist_ok=True)
     jdk = Path(os.environ["JAVA_HOME"]).resolve(strict=True)
@@ -91,10 +104,12 @@ def build():
         shutil.copyfile(product, jars / "product.jar")
         windows_product.bundle(root, jars / "alexander.jar", kotlin, env)
         isolated = sandbox(root, jars / "alexander.jar") if os.name == "nt" else None
+        check_model_contract(root, kotlin, env, jars)
         subprocess.run(["jpackage", "--type", "app-image", "--name", "Alexander",
                         "--app-version", "1.0.0", "--input", jars, "--dest", root / "image",
                         "--main-jar", "alexander.jar", "--main-class", MAIN,
                         "--add-modules", MODULES, "--java-options", "-Dfile.encoding=UTF-8",
+                        "--java-options", f"-Dalexander.core={core_setup.REVISION}",
                         "--java-options", "-Xmx384m"], env=env, check=True, timeout=180)
         package = root / "image" / "Alexander"
         exe = package / ("Alexander.exe" if os.name == "nt" else "bin/Alexander")

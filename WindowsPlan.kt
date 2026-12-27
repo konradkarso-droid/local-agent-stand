@@ -643,7 +643,9 @@ fun main(args: Array<String>) {
     }
     require(args.isEmpty())
     SwingUtilities.invokeLater {
-        val window = JFrame("Александр · Кузница")
+        val revision = System.getProperty("alexander.core")?.takeIf { it.matches(Regex("[a-f0-9]{40}")) }
+        val version = revision?.let { " · ядро " + it.take(8) }.orEmpty()
+        val window = JFrame("Александр · Кузница$version")
         val content = Window { OrderJournal.profile() }
         window.defaultCloseOperation = JFrame.EXIT_ON_CLOSE
         window.addWindowListener(object : WindowAdapter() {
