@@ -79,6 +79,35 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
     private var pendingTicket: OrderJournal.Ticket? = null
     private var alternative: Path? = null
 
+    internal fun settingsMenu(): JPopupMenu {
+        val menu = JPopupMenu()
+        fun item(name: String, enabled: Boolean, action: () -> Unit) {
+            menu.add(JMenuItem(name).apply {
+                isEnabled = enabled
+                addActionListener { action() }
+            })
+        }
+        item(t("Память телефона…", "Phone memory…"), active == null) { memory.open(this, skin) }
+        item(model.text, model.isEnabled) { model.doClick() }
+        item(probe.text, probe.isEnabled) { probe.doClick() }
+        val opacity = JMenu(t("Прозрачность панелей", "Panel transparency"))
+        val group = ButtonGroup()
+        for ((amount, name) in listOf(0 to t("Без прозрачности", "Opaque"),
+                16 to t("Умеренная", "Medium"), 28 to t("Повышенная", "High"))) {
+            val option = JRadioButtonMenuItem(name, skin.transparency == amount)
+            option.addActionListener {
+                skin.transparency = amount
+                repaint()
+            }
+            group.add(option)
+            opacity.add(option)
+        }
+        menu.add(opacity)
+        skin.styleMenu(opacity.popupMenu)
+        skin.styleMenu(menu)
+        return menu
+    }
+
     override fun paintComponent(g: Graphics) {
         super.paintComponent(g)
         skin.backdrop(g, width, height)
@@ -104,42 +133,7 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
         top.add(flat(FlowLayout(FlowLayout.RIGHT, 6, 4)).apply {
             add(save); add(tools); add(language); add(theme); add(reset)
         }, BorderLayout.EAST)
-        tools.addActionListener {
-            val menu = JPopupMenu()
-            fun item(name: String, enabled: Boolean, action: () -> Unit) {
-                menu.add(JMenuItem(name).apply {
-                    isEnabled = enabled
-                    foreground = skin.ink
-                    background = skin.panel
-                    addActionListener { action() }
-                })
-            }
-            item(t("Память телефона…", "Phone memory…"), active == null) { memory.open(this, skin) }
-            item(model.text, model.isEnabled) { model.doClick() }
-            item(probe.text, probe.isEnabled) { probe.doClick() }
-            menu.addSeparator()
-            val opacity = JMenu(t("Прозрачность панелей", "Panel transparency")).apply {
-                foreground = skin.ink
-                background = skin.panel
-                isOpaque = true
-            }
-            val group = ButtonGroup()
-            for ((amount, name) in listOf(0 to t("Без прозрачности", "Opaque"),
-                    16 to t("Умеренная", "Medium"), 28 to t("Повышенная", "High"))) {
-                val option = JRadioButtonMenuItem(name, skin.transparency == amount)
-                option.foreground = skin.ink
-                option.background = skin.panel
-                option.isOpaque = true
-                option.addActionListener {
-                    skin.transparency = amount
-                    repaint()
-                }
-                group.add(option)
-                opacity.add(option)
-            }
-            menu.add(opacity)
-            menu.show(tools, 0, tools.height)
-        }
+        tools.addActionListener { settingsMenu().show(tools, 0, tools.height) }
         language.addActionListener { skin.english = !skin.english; restyle() }
         theme.addActionListener { skin.dark = !skin.dark; restyle() }
         probe.addActionListener { offerFalcon() }
@@ -651,12 +645,22 @@ private fun smokeTest() {
     check(StyleConstants.getForeground(code.styledDocument.getCharacterElement(pos).attributes) == panel.skin.amber)
     panel.theme.doClick()
     check(code.selectedText == "calculate" && panel.workspace.view?.stage == Stage.PLAN)
+    check(panel.skin.surface(Surface.CHAT) == panel.skin.surface(Surface.CODE))
+    val settings = panel.settingsMenu().components.filterIsInstance<JMenu>().single()
+    val levels = settings.menuComponents.filterIsInstance<JRadioButtonMenuItem>()
+    check(levels.size == 3 && levels[1].isSelected)
+    for (i in listOf(0, 2, 1)) {
+        levels[i].doClick(0)
+        check(panel.skin.transparency == listOf(0, 16, 28)[i])
+        check(panel.skin.opacity(Surface.CHAT) == panel.skin.opacity(Surface.CODE))
+    }
     check(code.foreground == Color.WHITE && panel.log.foreground == Color.WHITE)
     check(panel.log.text == visible && panel.skin.dark)
     panel.language.doClick()
     check(panel.skin.english && panel.reset.text == "New task" && panel.send.text == "Send" && "План калькулятора" in panel.log.text)
     panel.language.doClick()
     panel.theme.doClick()
+    check(panel.skin.surface(Surface.CHAT) != panel.skin.surface(Surface.CODE))
     check(code.selectedText == "calculate" && code.text.endsWith(kotlin))
     panel.workspace.select(null)
     panel.field.text = "Отмена"

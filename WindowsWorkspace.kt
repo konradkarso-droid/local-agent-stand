@@ -32,17 +32,19 @@ internal class Skin {
     val waiting get() = if (dark) sun else Color(0x795200)
     val stopped get() = if (dark) coral else Color(0xA92B27)
 
-    fun surface(kind: Surface) = when (kind) {
-        Surface.CHAT -> tone(0x004C61, 0x062738) to tone(0x073853, 0x03182D)
-        Surface.CODE -> tone(0x082B40, 0x041725) to tone(0x041F36, 0x031121)
-        Surface.PANEL -> tone(0xF5FFFF, 0x093346) to tone(0xDBF8FC, 0x071F33)
-        Surface.ENTRY -> tone(0xFFFFFF, 0x072539) to tone(0xEAFFFF, 0x061C2E)
+    private fun Surface.deep() = this == Surface.CODE || (dark && this == Surface.CHAT)
+
+    fun surface(kind: Surface) = when {
+        kind.deep() -> tone(0x082B40, 0x041725) to tone(0x041F36, 0x031121)
+        kind == Surface.CHAT -> Color(0x004C61) to Color(0x073853)
+        kind == Surface.PANEL -> tone(0xF5FFFF, 0x093346) to tone(0xDBF8FC, 0x071F33)
+        else -> tone(0xFFFFFF, 0x072539) to tone(0xEAFFFF, 0x061C2E)
     }
 
-    // The light backdrop needs a denser tint underneath white text.
+    // The dark chat and code share both the gradient and its opacity curve.
     fun opacity(kind: Surface): Int {
         val percent = when {
-            kind == Surface.CODE -> transparency * 8 / 28
+            kind.deep() -> transparency * 8 / 28
             !dark && kind == Surface.CHAT -> transparency * 17 / 28
             else -> transparency
         }
@@ -95,27 +97,6 @@ internal class Skin {
         b.background = if (primary) accent else panel
         b.border = EmptyBorder(8, 13, 8, 13)
         b.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-    }
-}
-
-/** Concentric arcs and radial ticks, drawn at the current display scale. */
-internal class Mark(private val skin: Skin) : JComponent() {
-    init { preferredSize = Dimension(47, 42) }
-    override fun paintComponent(g: Graphics) {
-        val pen = g.create() as Graphics2D
-        pen.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        pen.translate(21, height / 2)
-        pen.color = skin.accent
-        pen.stroke = BasicStroke(1.6f)
-        repeat(3) { pen.drawArc(-18,-18,36,36, 90 + 120 * it, 105) }
-        pen.drawOval(-13, -13, 26, 26)
-        pen.fillPolygon(intArrayOf(0, 8, 0, -8), intArrayOf(-10, 5, 1, 5), 4)
-        pen.color = skin.waiting
-        repeat(3) {
-            pen.drawLine(0, 9, 0, 19)
-            pen.rotate(Math.PI * 2 / 3)
-        }
-        pen.dispose()
     }
 }
 

@@ -3,6 +3,8 @@ package com.uroboros.will.tasks
 import java.awt.*
 import javax.swing.*
 import javax.swing.plaf.basic.BasicButtonUI
+import javax.swing.plaf.basic.BasicPopupMenuUI
+import javax.swing.plaf.basic.BasicRadioButtonMenuItemUI
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.StyleConstants
 
@@ -20,8 +22,32 @@ private fun facet(width: Int, height: Int, d: Int): Shape = Polygon(
     intArrayOf(0, width - d, width, width, d, 0), intArrayOf(0, 0, d, height, height, height - d), 6
 )
 
+/** One vector drawing for the corner, menu and backdrop. The caller supplies the centre. */
+private fun Graphics2D.emblem(radius: Double, main: Color, ticks: Color, weight: Float) = draw {
+    val factor = radius / 18.0
+    scale(factor, factor)
+    color = main
+    stroke = BasicStroke((weight / factor).toFloat())
+    repeat(3) { drawArc(-18, -18, 36, 36, 90 + 120 * it, 105) }
+    drawOval(-13, -13, 26, 26)
+    fillPolygon(intArrayOf(0, 8, 0, -8), intArrayOf(-10, 5, 1, 5), 4)
+    color = ticks
+    repeat(3) {
+        drawLine(0, 9, 0, 19)
+        rotate(Math.PI * 2 / 3)
+    }
+}
+
+internal class Mark(private val skin: Skin) : JComponent() {
+    init { preferredSize = Dimension(47, 42) }
+    override fun paintComponent(g: Graphics) = g.draw {
+        translate(21, height / 2)
+        emblem(18.0, skin.accent, skin.waiting, 1.6f)
+    }
+}
+
 /** All translucency is composited inside the window. No capture of the desktop. */
-internal fun Skin.backdrop(g: Graphics, width: Int, height: Int) = g.draw {
+internal fun Skin.backdrop(g: Graphics, width: Int, height: Int, menu: Boolean = false) = g.draw {
     if (width <= 0 || height <= 0) return@draw
     paint = LinearGradientPaint(0f, 0f, width.toFloat(), height.toFloat(),
         floatArrayOf(0f, .52f, 1f),
@@ -49,6 +75,17 @@ internal fun Skin.backdrop(g: Graphics, width: Int, height: Int) = g.draw {
             drawPolyline(intArrayOf(x+i, x+size-i, x+size-i), intArrayOf(y+size-i, y+size-i, y+i), 3)
         }
     }
+    if (menu) {
+        // Keep the entire row clickable, including the space behind the emblem.
+        color = panel.alpha(134)
+        fillRect(0, 0, width, height)
+        translate(width - 76.0, height / 2.0)
+        val r = minOf(45.0, height * .37)
+        color = accent.alpha(60)
+        drawOval(-r.toInt(), -r.toInt(), r.toInt()*2, r.toInt()*2)
+        emblem(r * .83, accent.alpha(133), waiting.alpha(200), 1.5f)
+        return@draw
+    }
     stair(-20, height - 122, 76)
     stair(56, height - 122, 38)
     stair(56, height - 84, 38)
@@ -61,14 +98,53 @@ internal fun Skin.backdrop(g: Graphics, width: Int, height: Int) = g.draw {
     translate(width * .71, height * .53)
     val r = minOf(width, height) * .46
     color = trace.alpha(if (dark) 52 else 154)
-    for (radius in listOf(r, r-7, r-23, r*.73)) {
+    for (radius in listOf(r, r-7, r-23)) {
         val n = radius.toInt()
         drawArc(-n, -n, n*2, n*2, 12, 326)
     }
+    // The inner ring is part of the mark. The fine outer scale remains visible.
+    emblem(r * .73, trace.alpha(if (dark) 83 else 178), waiting.alpha(167), 2f)
     repeat(120) {
         val len = if (it % 10 == 0) 17 else if (it % 5 == 0) 11 else 5
         drawLine(0, r.toInt()-7, 0, r.toInt()-7-len)
         rotate(Math.PI / 60)
+    }
+}
+
+/** Preserve keyboard navigation and radio group behaviour on both backgrounds. */
+private class LevelUI(private val skin: Skin) : BasicRadioButtonMenuItemUI() {
+    override fun installDefaults() {
+        super.installDefaults()
+        selectionBackground = skin.accent
+        selectionForeground = skin.panel
+        checkIcon = object : Icon {
+            override fun getIconWidth() = 19
+            override fun getIconHeight() = 16
+            override fun paintIcon(c: Component, g: Graphics, x: Int, y: Int) = g.draw {
+                val item = c as JRadioButtonMenuItem
+                color = if (item.isArmed) skin.panel else skin.accent
+                stroke = BasicStroke(1.5f)
+                drawOval(x + 1, y + 1, 13, 13)
+                if (item.isSelected) fillOval(x + 4, y + 4, 7, 7)
+            }
+        }
+    }
+}
+
+internal fun Skin.styleMenu(menu: JPopupMenu) {
+    menu.setUI(object : BasicPopupMenuUI() {
+        override fun paint(g: Graphics, c: JComponent) = backdrop(g, c.width, c.height, menu = true)
+    })
+    menu.border = BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(line),
+        BorderFactory.createEmptyBorder(5, 4, 5, 4))
+    menu.components.filterIsInstance<JMenuItem>().forEach { item ->
+        if (item is JRadioButtonMenuItem) item.setUI(LevelUI(this))
+        item.isOpaque = false
+        item.foreground = ink
+        item.font = face(14)
+        item.border = BorderFactory.createEmptyBorder(9, 12, 9, 12)
+        val size = item.preferredSize
+        item.preferredSize = Dimension(size.width + 116, size.height)
     }
 }
 
