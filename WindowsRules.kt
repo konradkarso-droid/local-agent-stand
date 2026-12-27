@@ -87,7 +87,11 @@ internal class Formula private constructor(val id: String, private val root: Ter
         fun all(n: Int) = catalogue.getValue(n)
 
         // Минимизируем число оставшихся формул в худшем случае, затем число неразличимых пар.
-        fun question(matches: List<Formula>, n: Int): List<Int> {
+        fun question(matches: List<Formula>, n: Int) = tiedQuestions(matches, n).first()
+
+        // В окне сохраняется первый минимум в прежнем порядке.
+        // Остальные равные пробы нужны для сравнения на стенде.
+        fun tiedQuestions(matches: List<Formula>, n: Int): List<List<Int>> {
             require(matches.size > 1)
             val probes = (0 until (1 shl n)).map { bits -> List(n) { (bits shr it) and 1 } }.toMutableList()
             fun permutations(prefix: List<Int>, tail: List<Int>) {
@@ -95,10 +99,13 @@ internal class Formula private constructor(val id: String, private val root: Ter
                 for (value in tail) permutations(prefix + value, tail - value)
             }
             permutations(emptyList(), listOf(2, 3, 5, 7).take(n))
-            return probes.map { x ->
+            val scored = probes.map { x ->
                 val sizes = matches.groupingBy { it.value(x) }.eachCount().values
                 Triple(x, sizes.max(), sizes.sumOf { it * it })
-            }.minWith(compareBy({ it.second }, { it.third })).also { check(it.second < matches.size) }.first
+            }
+            val best = scored.minWith(compareBy({ it.second }, { it.third }))
+            check(best.second < matches.size)
+            return scored.filter { it.second == best.second && it.third == best.third }.map { it.first }
         }
     }
 }
