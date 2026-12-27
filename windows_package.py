@@ -26,13 +26,15 @@ def check_probes(root, kotlin, env, jars):
     probe = root / "probe.jar"
     core = jars / "alexander.jar"
     cp = os.pathsep.join(str(jars / name) for name in
-                         ("alexander.jar", "product.jar", "rules.jar", "json.jar", "kotlin-stdlib.jar"))
+                         ("alexander.jar", "product.jar", "rules.jar", "json.jar", "kotlin-stdlib.jar",
+                          "kotlinx-coroutines-core-jvm.jar"))
     subprocess.run(["java", "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", str(kotlin / "lib/*"),
                     "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", kotlin,
                     "-Xfriend-paths=" + str(core), "-cp", cp, "-d", probe,
-                    start.ROOT / "tests/WindowsProbe.kt"], env=env, check=True, timeout=120)
+                    start.ROOT / "tests/WindowsProbe.kt", start.ROOT / "tests/WindowsRevision.kt"],
+                   env=env, check=True, timeout=120)
     subprocess.run(["java", "-Xmx384m", "-Dfile.encoding=UTF-8", "-cp", cp + os.pathsep + str(probe),
-                    "com.uroboros.will.tasks.WindowsProbeKt"], env=env, check=True, timeout=90)
+                    "com.uroboros.will.tasks.WindowsProbeKt", root], env=env, check=True, timeout=90)
 
 
 def catalogue(root, jar):
@@ -121,8 +123,8 @@ def build():
             shutil.copyfile(jar, jars / jar.name)
         shutil.copyfile(root / "rules.jar", jars / "rules.jar")
         shutil.copyfile(product, jars / "product.jar")
-        check_probes(root, kotlin, env, jars)
         windows_product.bundle(root, jars / "alexander.jar", kotlin, env)
+        check_probes(root, kotlin, env, jars)
         isolated = sandbox(root, jars / "alexander.jar") if os.name == "nt" else None
         check_model_contract(root, kotlin, env, jars)
         subprocess.run(["jpackage", "--type", "app-image", "--name", "Alexander",
