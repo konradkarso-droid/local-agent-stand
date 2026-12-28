@@ -1,0 +1,5 @@
+{
+  "change": [[3,4,3,4,7,2,5], [2,4,3,4,7,2,-2], [3,3,3,4,7,2,-2]],
+  "report": [[1,[2,3],"stable",5], [2,[2,3],"cycle",null]],
+  "retry": [["cycle","stable",true], ["limit","stable",false], ["cycle","cycle",false]]
+}
