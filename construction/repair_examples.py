@@ -16,8 +16,7 @@ GOAL = ((47, 50, 53), (47, 50, 48), (47, 50)+(51,)*14, (50,)*4)
 READ_INITIAL = (((0, 1),), ((0, 1), (1, 2)), ((0, 1),), ((0, 1), (0, 3)))
 
 
-def target(index):
-    spec = DEMO[index]
+def reference(spec, pairs, start=None, goal=None):
     _, trace = examples.model(spec)
 
     def answer(*x):
@@ -29,12 +28,12 @@ def target(index):
         for _ in range(32):
             after = list(first[0])
             for i, j, (k, m, d), t in spec[2]:
-                board = first[0] if (i, j) in READ_INITIAL[index] else states[-1]
+                board = first[0] if (i, j) in pairs else states[-1]
                 if board[i] >= k and board[j] >= m:
                     after[t] += d
             states.append(tuple(after))
             if states[-1] == states[-2]:
-                if first[0] == START[index] and states[-1] != GOAL[index]:
+                if first[0] == start and states[-1] != goal:
                     raise AssertionError("Ошибка контрольного задания")
                 _, steps, period, _ = original.split()
                 return f"candidate {steps} {period} {len(states)-1} {sum(after)}"
@@ -43,6 +42,10 @@ def target(index):
         return original
 
     return 3*len(spec[0]), answer
+
+
+def target(index):
+    return reference(DEMO[index], READ_INITIAL[index], START[index], GOAL[index])
 
 
 TASKS = [target(i) for i in range(len(DEMO))]
