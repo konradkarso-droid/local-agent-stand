@@ -78,9 +78,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--compiler", type=Path, help="compiler.zip из Forge-Tools для запуска Kotlin")
-    parser.add_argument("--branches", action="store_true", help="Испытать примеры с условной поправкой")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--branches", action="store_true", help="Испытать примеры с условной поправкой")
+    group.add_argument("--nested", action="store_true", help="Испытать примеры с вложенными условиями")
     args = parser.parse_args()
-    if args.branches:
+    if args.nested:
+        import nested_examples
+        verify(args.folder.resolve(), args.compiler, nested_examples)
+    elif args.branches:
         import branch_examples
         verify(args.folder.resolve(), args.compiler, branch_examples)
     else:

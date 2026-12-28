@@ -196,6 +196,29 @@ class Workshop:
             i = curious(signatures, remaining)
         return rows[i]
 
+    def recover_base(self, observations, obtain):
+        # На кратных STEP любая базовая формула кратна STEP. Соседние
+        # результаты не могут перекрываться при поправке от -4 до +4.
+        opening, = observations
+        actual = observations[opening]
+        initial = self.nearby(opening)
+        trees = tuple(t for t in self.trees if abs(actual - initial[t]) <= MAX_CHANGE)
+        for x in self.pair.inputs:
+            if len(trees) <= 1:
+                break
+            if x not in observations:
+                stop = obtain(x)
+                if stop:
+                    return stop
+            y = observations[x]
+            expected = self.pair.predicted[x]
+            trees = tuple(t for t in trees if abs(y - expected[t]) <= MAX_CHANGE)
+            if len(trees) <= 1:
+                break
+        if len(trees) != 1:
+            return "conflict"
+        return trees[0]
+
     def build(self, first, ask, control, *, budget=12, hints=(), exact_values=None,
               policy="hybrid", archive=None, revision=None):
         """Первый пример, до 12 новых запросов и три отдельных проверки.
@@ -264,29 +287,17 @@ class Workshop:
                 live = live - on
             return bool(live)
 
+        def obtain(x):
+            if len(questions) == budget:
+                return "limit"
+            if not request(x):
+                return "unanswered"
+            return None
+
         record(*first)
-        # На кратных STEP любая базовая формула кратна STEP. Соседние
-        # результаты не могут перекрываться при поправке от -4 до +4.
-        opening, = observations
-        actual = observations[opening]
-        initial = self.nearby(opening)
-        trees = tuple(t for t in self.trees if abs(actual - initial[t]) <= MAX_CHANGE)
-        for x in self.pair.inputs:
-            if len(trees) <= 1:
-                break
-            if x not in observations:
-                if len(questions) == budget:
-                    return finish("limit")
-                if not request(x):
-                    return finish("unanswered")
-            y = observations[x]
-            expected = self.pair.predicted[x]
-            trees = tuple(t for t in trees if abs(y - expected[t]) <= MAX_CHANGE)
-            if len(trees) <= 1:
-                break
-        if len(trees) != 1:
-            return finish("conflict")
-        base, = trees
+        base = self.recover_base(observations, obtain)
+        if isinstance(base, str):
+            return finish(base)
         if not all(narrow(x, y) for x, y in observations.items()):
             return finish("conflict")
 
