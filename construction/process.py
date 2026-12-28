@@ -30,25 +30,33 @@ class Options:
     def split(self, x):
         """Первая проверка не пройдена, вторая не пройдена, пройдены обе."""
         rank = bisect_right(thresholds(self.piece), nested.partial(self.piece, x))
+        return self.partition(rank, max(0, x[self.axis]))
+
+    def partition(self, rank, column):
         outer = self.mask & ((1 << (WIDTH * rank)) - 1)
-        inner = self.mask & (STRIPE * ((1 << max(0, x[self.axis])) - 1))
+        inner = self.mask & (STRIPE * ((1 << column) - 1))
         entered = inner if self.reverse else outer
         changed = outer & inner
         return self.mask ^ entered, entered ^ changed, changed
 
-    def probes(self, n):
-        """Границы проекций нужны только для предложения проб. Считаем по полной маске."""
+    def bounds(self):
+        """Первая и последняя занятые строки и столбцы, нумерация с нуля."""
         first = (self.mask & -self.mask).bit_length() - 1
         last = self.mask.bit_length() - 1
-        cuts = thresholds(self.piece)[first // WIDTH:last // WIDTH + 1]
         columns = self.mask
         step = WIDTH
         while step <= last:
             columns |= columns >> step
             step *= 2
         columns &= (1 << WIDTH) - 1
-        band = nested.Band(self.axis, (columns & -columns).bit_length(),
-                           columns.bit_length(), None, None)
+        return (first // WIDTH, last // WIDTH,
+                (columns & -columns).bit_length() - 1, columns.bit_length() - 1)
+
+    def probes(self, n, bounds=None):
+        """Предлагаем пробы по границам проекций. Считаем по полной маске."""
+        first, last, start, end = bounds or self.bounds()
+        cuts = thresholds(self.piece)[first:last + 1]
+        band = nested.Band(self.axis, start + 1, end + 1, None, None)
         yield from nested.rows(nested.Family(self.piece, cuts, (band,), ()), n, False, False)
 
     def plan(self, tree, low):
@@ -152,13 +160,15 @@ def confirm_plan(forge, n, base, plan, options, totals, used, control, costs):
     return "candidate" if distinct(rivals) == 1 else "unproven"
 
 
-def solve(workshop, read, control, *, low=0, mode="result", budget=20):
+def solve(workshop, read, control, *, low=0, mode="result", budget=20, observer=None):
     """Вход во вторую проверку доступен только при явном выборе режима с этим условием."""
     if (mode not in ("result", "choose", "paired", "either_order")
             or type(low) is not int or low not in (0, -2) or (mode == "either_order" and low)):
         raise ValueError("Неверные условия опыта")
     if type(budget) is not int or not 0 <= budget <= 24:
         raise ValueError("Неверный бюджет")
+    if observer is not None and mode != "either_order":
+        raise ValueError("Выбор наблюдения требует двух допустимых порядков")
     forge, n = workshop.forge, workshop.n
     history, totals = [], {}
     costs = dict(rows=0, groups=0)
@@ -171,13 +181,16 @@ def solve(workshop, read, control, *, low=0, mode="result", budget=20):
             return "limit"
         if not forge.valid_args(list(x), n):
             raise ValueError("Вход вне области")
-        value, entered = read(x, channel)
-        history.append((x, channel, value, entered))
-        if (channel != "entered" and value is None) or (channel != "result" and entered is None):
+        if observer is not None and channel not in ("result", "both"):
+            if channel != "order" or not observer.allow_order:
+                raise ValueError("Этот вид наблюдения недоступен")
+        value, flag = read(x, channel)
+        history.append((x, channel, value, flag))
+        if (channel != "entered" and value is None) or (channel != "result" and flag is None):
             return "unanswered"
-        if (channel == "entered" and value is not None or channel == "result" and entered is not None
+        if (channel == "entered" and value is not None or channel == "result" and flag is not None
                 or value is not None and not forge.int32(value)
-                or entered is not None and type(entered) is not bool):
+                or flag is not None and type(flag) is not bool):
             raise ValueError("Ответ не соответствует вопросу")
         if value is not None:
             totals[x] = value
@@ -205,13 +218,19 @@ def solve(workshop, read, control, *, low=0, mode="result", budget=20):
             break
         if len(history) > budget:
             return finish("limit", alternatives=count)
-        question = propose(live, n, low, mode, costs)
+        question = (observer.propose(live, n, costs) if observer is not None
+                    else propose(live, n, low, mode, costs))
         if question is None:
             return finish("gap", alternatives=count)
         stop = obtain(*question)
         if stop:
             return finish(stop)
-        x, _, value, entered = history[-1]
+        x, channel, value, entered = history[-1]
+        if channel == "order":
+            # В этом канале единственный бит означает, что первым проверили
+            # отдельный вход. Дошёл ли расчёт до второго условия, неизвестно.
+            live = [g for g in live if g.reverse == entered]
+            entered = None
         delta = None if value is None else value - forge.value(base, x)
         live = narrow(live, x, delta, entered, low)
 

@@ -13,13 +13,15 @@ import process_examples as samples
 from construction import nested_demo, nested_study as lab, parts, process, study
 
 
-def attempt(ws, refs, index, k, m, low, mode, *, swapped=False, budget=20):
+def attempt(ws, refs, index, k, m, low, mode, *, swapped=False, budget=20, observer=None):
     n, target = samples.tasks.task(index, k, m, low, -4)
     oracle = samples.reader(index, k, m, low, swapped=swapped)
     seen, held = set(), []
 
     def read(x, channel):
         fields = {"result", "entered"} if channel == "both" else {channel}
+        if channel == "order":
+            fields = {"result", "order"}
         if held or any((x, key) in seen for key in fields):
             raise ValueError("Повтор или возврат к поиску после контроля")
         seen.update((x, key) for key in fields)
@@ -31,13 +33,13 @@ def attempt(ws, refs, index, k, m, low, mode, *, swapped=False, budget=20):
         held.append(x)
         return target(*x)
 
-    result = process.solve(ws[n], read, control, low=low, mode=mode, budget=budget)
+    result = process.solve(ws[n], read, control, low=low, mode=mode, budget=budget, observer=observer)
     verdict = lab.compare(result, index, (k, m, low, -4), refs[index])
     return result, verdict, held
 
 
 def cases(series, swapped):
-    if series != "mixed":
+    if series not in ("mixed", "unseen"):
         for i, _, (k, m, _, _) in lab.series(series):
             yield i, k, m, swapped
         return
@@ -49,7 +51,9 @@ def cases(series, swapped):
 
     seen = {key(i, spec[0], spec[1]) for name in ("fresh", "edges", "demo")
             for i, _, spec in lab.series(name)}
-    rng = Random(281226)
+    if series == "unseen":
+        seen.update(key(i, k, m) for i, k, m, _ in cases("mixed", False))
+    rng = Random(281226 if series == "mixed" else 725031)
     for i in range(1, len(samples.TASKS) + 1):
         orders = [False, True] * 8
         rng.shuffle(orders)
@@ -83,13 +87,15 @@ def report(ws, refs, series, mode, low=0, swapped=False):
     print(json.dumps(dict(series=series, mode=mode, low=low, order=order, **tally)), flush=True)
 
 
-def demo(ws, refs, out):
+def demo(ws, refs, out, *, observer=None):
     if out.exists() or out.is_symlink():
         raise FileExistsError(out)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         folder = Path(tmp) / "programs"
         for i, (n, _) in enumerate(samples.TASKS, 1):
-            result, verdict, held = attempt(ws, refs, i, 42, 30, 0, "paired")
+            mode = "paired" if observer is None else "either_order"
+            result, verdict, held = attempt(ws, refs, i, 42, 30, 0, mode,
+                                            observer=observer, swapped=observer is not None and i % 2 == 0)
             if verdict != "right":
                 raise ValueError(f"Задание {i} не прошло проверку")
             files = nested_demo.programs(ws[n], result)
