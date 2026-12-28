@@ -15,14 +15,18 @@ import examples
 KOTLIN = "88b39213506532c816ff56348c07bbeefe0c8d18943bffbad11063cf97cac3e6"
 
 
-def compile_kotlin(root, compiler, work, tasks=examples.TASKS):
+def kotlin_home(compiler, work):
     with compiler.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != KOTLIN:
             raise ValueError("Нужен compiler.zip из Forge-Tools")
         stream.seek(0)
         with zipfile.ZipFile(stream) as archive:
             archive.extractall(work)
-    home = work / "kotlinc"
+    return work / "kotlinc"
+
+
+def compile_kotlin(root, compiler, work, tasks=examples.TASKS):
+    home = kotlin_home(compiler, work)
     sources = []
     for i, (n, _) in enumerate(tasks, 1):
         # Имена точек входа совпадают. Для совместной компиляции разделяем
@@ -40,6 +44,10 @@ def compile_kotlin(root, compiler, work, tasks=examples.TASKS):
             dest = folder / filename
             dest.write_text(f"package p{i:02d}\n\n" + body, encoding="utf-8")
             sources.append(dest)
+    return compile_sources(home, work, sources)
+
+
+def compile_sources(home, work, sources):
     jar = work / "all.jar"
     subprocess.run(["java", "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", home / "lib/*",
                     "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", home,
