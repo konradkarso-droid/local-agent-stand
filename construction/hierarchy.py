@@ -14,7 +14,8 @@ def groups(n, read, costs, dense=False):
     """Ищем сильные связи, не перечисляя разбиения всех входов."""
     first = tuple(33 + i for i in range(n))
     # В смешанной разности вклад одного верхнего условия по модулю
-    # не превосходит двух поправок. Слабый отклик не разделяет группу.
+    # не превосходит двух поправок. Один вход влияет лишь на свой путь
+    # в дереве и на рёбра его корня. Вместе это не более числа листьев − 1.
     noise = 2 * branches.MAX_CHANGE * (n // 3 - 1)
 
     def test(indices):
@@ -64,10 +65,10 @@ def groups(n, read, costs, dense=False):
         yield tuple(sorted(block))
 
 
-def reconnect(n, blocks, read, costs, *, substitutes=True):
+def reconnect(n, blocks, read, costs, *, substitutes=True, sparse=False):
     """Если две части принадлежат разным функциям, их совместный
     итог обязан подчиняться условию их ближайшего общего узла.
-    Нарушение этого ограничения доказывает общую принадлежность."""
+    В разреженном графе общей поправки может вовсе не быть."""
     cache = {}
 
     def extremes(slots):
@@ -89,7 +90,7 @@ def reconnect(n, blocks, read, costs, *, substitutes=True):
             row = tuple(i+j for i, j in zip(x, y, strict=True))
             delta = read(row, "reconnect") - u - v
             costs["tests"] += 1
-            if not delta and min(u, v) >= 100:
+            if not sparse and not delta and min(u, v) >= 100:
                 return True
             if delta:
                 if min(u, v) <= 0 or abs(delta) > branches.MAX_CHANGE or charge not in (None, delta):
@@ -114,12 +115,41 @@ def reconnect(n, blocks, read, costs, *, substitutes=True):
                         return True
         return False
 
+    def anchor(a, b):
+        # Если a и b не связаны между собой, но оба связаны с c,
+        # три отдельные функции обязаны дать обе поправки вместе.
+        # Одно срабатывание вместо двух выдаёт общий источник.
+        u, x = extremes(a)[0]
+        v, y = extremes(b)[0]
+        if min(u, v) < 100:
+            return False
+        xy = tuple(i+j for i, j in zip(x, y, strict=True))
+        if read(xy, "reconnect") != u + v:
+            return False
+        for c in pending:
+            if c in (a, b):
+                continue
+            w, z = extremes(c)[0]
+            if w < 100:
+                continue
+            def joined(row):
+                return read(tuple(i+j for i, j in zip(row, z, strict=True)), "anchor") - w
+            first = joined(x) - u
+            if not first:
+                continue
+            second = joined(y) - v
+            if second and joined(xy) != u + v + first + second:
+                return True
+        return False
+
     pending = list(blocks)
     while any(len(g) < 3 for g in pending):
         pairs = [(a, b) for a, b in combinations(pending, 2) if len(a) + len(b) <= 4]
         match = next(((a, b) for a, b in pairs if together(a, b)), None)
         if not match and substitutes:
             match = next(((a, b) for a, b in pairs if substitution(a, b)), None)
+        if not match and sparse:
+            match = next(((a, b) for a, b in pairs if anchor(a, b)), None)
         if not match:
             raise Stop("boundary_gap")
         a, b = match
@@ -236,7 +266,7 @@ def alternate_checks(root, calls, make_row, history):
 
 
 def solve(workshops, n, ask, control, *, dense=False, budget=4096, sketch=None, recover=True,
-          substitutes=True, alternate=True):
+          substitutes=True, alternate=True, network=None):
     """По умолчанию известны только размер и ответы на заданные вопросы.
     Отдельный режим частичного чертежа получает лишь группы нижнего уровня."""
     if type(n) is not int or not 6 <= n <= 64:
@@ -284,7 +314,7 @@ def solve(workshops, n, ask, control, *, dense=False, budget=4096, sketch=None, 
         if sketch is None:
             blocks = tuple(groups(n, read, costs, dense))
             if recover:
-                blocks = reconnect(n, blocks, read, costs, substitutes=substitutes)
+                blocks = reconnect(n, blocks, read, costs, substitutes=substitutes, sparse=network is not None)
             elif any(len(g) < 3 for g in blocks):
                 raise Stop("boundary_gap")
         else:
@@ -305,16 +335,24 @@ def solve(workshops, n, ask, control, *, dense=False, budget=4096, sketch=None, 
             calls.append(call)
             inverse.append(settlement.probes(call, forge, costs, negative=len(blocks) > 2))
         bound = sum(engine.bound(c.plan.root, forge.LIMIT) + branches.MAX_CHANGE for c in calls)
-        if bound + (len(calls) - 1) * branches.MAX_CHANGE >= 2**31:
+        size = len(calls)
+        max_rules = size - 1 if network is None else size * (size - 1) // 2
+        if bound + max_rules * branches.MAX_CHANGE >= 2**31:
             raise Stop("overflow")
-        tree = reconstruct(len(calls), observe, costs, dense)
-        root, _ = assemble(tree, calls, observe)
+        if network is None:
+            tree = reconstruct(size, observe, costs, dense)
+            root, _ = assemble(tree, calls, observe)
+            challenge = alternate_checks
+        else:
+            from construction import shared
+            root = shared.recover(calls, observe, costs, mode=network)
+            challenge = shared.challenges
     except Stop as stop:
         return finish(str(stop))
 
     if any(root.value(forge, x) != y for x, y in history.items()):
         return finish("conflict")
-    proposals = alternate_checks(root, calls, make_row, history) if alternate else ()
+    proposals = challenge(root, calls, make_row, history) if alternate else ()
     costs["alternate"] = len(proposals)
     checks = control(tuple(history), proposals)
     if len(checks) != 5:
