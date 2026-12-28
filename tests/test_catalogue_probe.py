@@ -16,6 +16,18 @@ class Catalogue:
 
 
 class CatalogueProbeTests(unittest.TestCase):
+    @patch.object(probe.subprocess, "check_output")
+    def test_java_launcher_never_receives_wildcards(self, run):
+        command = ["java", "-cp", "product.jar", "probe.CatalogueProbeKt"]
+        binding = probe.Binding("ab*c-", (0, 1, 2), ("left", "*", "+", 1, 3))
+        plan = nested.Plan(("*", ("-", ("*", 0, 1), 2), ("+", 1, 3)),
+                           ("*", 0, 1), 42, 2, 30, 0, -4)
+        run.return_value = "108 104\n"
+        probe.check(command, binding, plan, 4, lambda *x: 108, lambda *x: 104,
+                    rows=[(6, 7, 30, 2)])
+        run.assert_called_once_with(command, input="ab*c- 012 * 0 1 42 2 30 left * + 1 3\n6 7 30 2\n",
+                                    text=True, timeout=60)
+
     def test_equivalent_expression_and_repeated_input(self):
         bindings = probe.index(Catalogue, 3)
         exact = ("+", ("*", 0, 1), 2)

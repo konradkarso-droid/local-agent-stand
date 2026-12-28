@@ -82,8 +82,11 @@ def check(command, binding, plan, n, base, expected, *, rows=None):
     args.extend(binding.join)
     if rows is None:
         rows = list(product(lab.samples.GRID, repeat=n))
-    data = "".join(" ".join(map(str, x)) + "\n" for x in rows)
-    out = subprocess.check_output([*command, *map(str, args)], input=data, text=True, timeout=60)
+    # В Windows java.exe может раскрыть аргумент "*" в имена файлов.
+    # Формула и обе операции передаются вместе с числами по stdin.
+    header = " ".join(map(str, args)) + "\n"
+    data = header + "".join(" ".join(map(str, x)) + "\n" for x in rows)
+    out = subprocess.check_output(command, input=data, text=True, timeout=60)
     for x, line in zip(rows, out.splitlines(), strict=True):
         if line != f"{base(*x)} {expected(*x)}":
             raise ValueError(f"Расхождение на входе {x}")
