@@ -1,0 +1,4 @@
+reject 3 aa+b+c+
+reject 3 ab+
+reject 3 abc+
+probe ab+cd-* 11 13 17 19 1 -48 !a +a ((A + B) * (C - D))

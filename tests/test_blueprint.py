@@ -21,6 +21,35 @@ def example_core(spec):
 
 
 class Patterns(unittest.TestCase):
+    def test_formula_removes_every_body_and_preserves_surrounding_code(self):
+        source = formula_example(b"DO_NOT_INDEX")
+        erased = capture.remove_bodies(source, formula=True)
+        self.assertNotIn(b"DO_NOT_INDEX", erased)
+        self.assertEqual(erased, capture.remove_bodies(formula_example(b"xyz"), formula=True))
+        for i, marker in enumerate(capture.BLOCK_HOLES):
+            self.assertEqual(erased.count(marker), 1)
+            erased = erased.replace(marker, b" = DO_NOT_INDEX" + str(i).encode() + b"\n")
+        self.assertEqual(erased, source)
+        for damaged in (source + capture.BLOCK_HEADS[-1], source.replace(b"private val catalogue", b"val catalogue"),
+                        source.replace(b" = DO_NOT_INDEX2", b"")):
+            with self.assertRaises(ValueError):
+                capture.remove_bodies(damaged, formula=True)
+
+    def test_function_bodies_are_removed_before_indexing(self):
+        value, fits = capture.SIGNATURES
+        def fragment(a, b):
+            return (value + a + b"\n" + fits + b + b"\n        fun format(names: List<String>)")
+        erased = capture.remove_bodies(fragment(b" = SECRET_A\n", b" {\nSECRET_B\n}\n"))
+        other = capture.remove_bodies(fragment(b" = different\n", b" = false\n"))
+        self.assertEqual(erased, other)
+        self.assertNotIn(b"SECRET", erased)
+        for marker in capture.HOLES:
+            self.assertEqual(erased.count(marker), 1)
+        with self.assertRaises(ValueError):
+            capture.remove_bodies(erased)
+        with self.assertRaises(ValueError):
+            capture.remove_bodies(fragment(b" = 1\n", b" = true\n") + fits)
+
     def test_links_types_and_spelling(self):
         def form(line):
             return capture.shape(line)[0]
@@ -65,6 +94,13 @@ class Patterns(unittest.TestCase):
             capture.skeleton(data.replace(b"BUDGET", b"UNIQUE"), spec)
 
 
+def formula_example(secret):
+    a, b, c, d = [head + b" = " + secret + str(i).encode() + b"\n"
+                  for i, head in enumerate(capture.BLOCK_HEADS)]
+    return (a + b"\n" + b + b"\n" + c + b"    }\n\n    fun value(x: List<Int>) = root.value(x)\n"
+            + d + b"\n        private val catalogue by lazy { emptyList() }\n")
+
+
 class Format(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -74,6 +110,8 @@ class Format(unittest.TestCase):
         self.source.mkdir()
 
     def test_capture_exclusions(self):
+        with self.assertRaises(ValueError):
+            capture.capture(self.source, self.root / "output", "desktop", functions=True, formula=True)
         for name in ["test.keystore", "notes.db", "model.gguf", ".env", "private.pem"]:
             with self.subTest(name=name):
                 (self.source / name).touch()
@@ -82,6 +120,9 @@ class Format(unittest.TestCase):
                 (self.source / name).unlink()
         with self.assertRaises(FileExistsError):
             capture.capture(self.source, self.source / "own", "desktop")
+        (self.source / "file.kt").touch()
+        with self.assertRaisesRegex(ValueError, "WindowsRules"):
+            capture.capture(self.source, self.root / "output", "mobile", functions=True)
 
     def test_paths(self):
         for path in ["../run", "a/../b", "/a", "C:/bad", "one\\two", "a/nUL.txt",
@@ -124,13 +165,43 @@ class Format(unittest.TestCase):
             rebuild.seed(work, manifest)
             self.assertEqual((work / "ForgeCore.kt").read_bytes(), core)
 
+        # Two different bodies, same declarations. Only the inventory (the final
+        # external check) may change. No slot in any of the four streams can depend
+        # on the erased text, its shape, length or its repetitions.
+        target = self.source / capture.TARGET
+        for i, secret in enumerate([b"FIRST", b"A_LONGER_UNRELATED_NAME"]):
+            target.write_bytes(capture.SIGNATURES[0] + b" = " + secret + b"\n\n" +
+                               capture.SIGNATURES[1] + b" = " + secret + b"\n\n" +
+                               b"        fun format(names: List<String>)")
+            data = self.root / str(i)
+            stats = capture.capture(self.source, data, "desktop", functions=True)
+            self.assertGreater(stats["function_bytes"], 0)
+            self.assertEqual(rebuild.unpack(self.root / str(i), self.fresh(), stats["tree_sha256"])["version"], 3)
+        for part in ("book", "values", "parts", "plan", "inventory"):
+            def read(i):
+                return (self.root / str(i) / (part + ".xz")).read_bytes()
+            self.assertEqual(read(0) == read(1), part != "inventory")
+
+        for i, secret in enumerate([b"FIRST", b"A_LONGER_UNRELATED_NAME"]):
+            target.write_bytes(formula_example(secret))
+            data = self.root / ("block" + str(i))
+            stats = capture.capture(self.source, data, "desktop", formula=True)
+            self.assertEqual(stats["function_bytes"], 4 * (len(secret) + 5))
+            self.assertEqual(rebuild.unpack(data, self.fresh(), stats["tree_sha256"])["version"], 4)
+        for part in ("book", "values", "parts", "plan", "inventory"):
+            first, second = [(self.root / name / (part + ".xz")).read_bytes()
+                             for name in ("block0", "block1")]
+            self.assertEqual(first == second, part != "inventory")
+
+    def fresh(self):
+        return Path(tempfile.mkdtemp(dir=self.root))
+
     def pack(self, rows):
         manifest = dict(kind="desktop", version=1, book=2, files=rows)
         for part in ("book", "inventory", "parts", "plan", "values"):
             raw = json.dumps(manifest).encode() if part == "inventory" else b""
             (self.source / (part + ".xz")).write_bytes(lzma.compress(raw, preset=0))
-        work = Path(tempfile.mkdtemp(dir=self.root))
-        return work
+        return self.fresh()
 
     def test_pin_covers_path_mode_size_and_content(self):
         rows = [["one", 4, "0" * 64, False]]
