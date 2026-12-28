@@ -1,10 +1,48 @@
 import com.uroboros.will.tasks.Formula;
 import com.uroboros.calculator.CompiledRulesKt;
+import java.util.AbstractList;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 
 /** Separate JVM. Sample two-leaf observations OR check the compiled application. */
 class TermCheck {
+    // Observe the public input list at the boundary, without instrumenting Term or
+    // recording the Boolean result. The request comes from the search, not this reader.
+    private static void observe(String[] args) {
+        String id = args[1];
+        if (!id.matches("[0-2a-d]{7}") || id.chars().filter(c -> c >= 'a').distinct().count() != 4)
+            throw new IllegalArgumentException(id);
+        var stack = new ArrayDeque<Formula.Term>();
+        for (char c : id.toCharArray()) {
+            if (c >= 'a') stack.push(new Formula.Term(c, null, null));
+            else {
+                var b = stack.pop();
+                stack.push(new Formula.Term("+-*".charAt(c - '0'), stack.pop(), b));
+            }
+        }
+        if (stack.size() != 1) throw new IllegalArgumentException(id);
+        var root = stack.pop();
+        var x = new ArrayList<Integer>();
+        for (int i = 2; i < 6; i++) {
+            int value = Integer.parseInt(args[i]);
+            if (value < -100 || value > 100) throw new IllegalArgumentException(args[i]);
+            x.add(value);
+        }
+        int goal = Integer.parseInt(args[6]);
+        var reads = new StringBuilder();
+        boolean bit = args[0].equals("--presence");
+        root.fits(new AbstractList<Integer>() {
+            public Integer get(int i) {
+                if (!bit || (i == 0 && reads.isEmpty())) reads.append((char) ('a' + i));
+                return x.get(i);
+            }
+            public int size() { return x.size(); }
+        }, goal);
+        System.out.println("tree " + String.join(" ", java.util.Arrays.copyOfRange(args, 1, 7))
+                + " " + root.value(x) + " " + (bit ? (reads.isEmpty() ? "!a" : "+a") : reads));
+    }
+
     private static void samples() {
         var a = new Formula.Term('a', null, null);
         var b = new Formula.Term('b', null, null);
@@ -68,13 +106,19 @@ class TermCheck {
     }
 
     public static void main(String[] args) {
-        if (args.length == 1 && args[0].equals("--sample")) {
+        if (args.length == 6 && args[0].equals("--sweep")) {
+            for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++) for (int c = 0; c < 3; c++)
+                observe(new String[]{"--observe", "ab" + a + "cd" + b + c,
+                        args[1], args[2], args[3], args[4], args[5]});
+        } else if (args.length == 7 && (args[0].equals("--observe") || args[0].equals("--presence"))) {
+            observe(args);
+        } else if (args.length == 1 && args[0].equals("--sample")) {
             samples();
         } else if (args.length == 0) {
             checkCatalogue(3);
             checkCatalogue(4);
         } else {
-            throw new IllegalArgumentException("Expected --sample or no arguments");
+            throw new IllegalArgumentException("Expected --observe or --presence ID A B C D GOAL, --sweep A B C D GOAL, --sample or no arguments");
         }
     }
 }
