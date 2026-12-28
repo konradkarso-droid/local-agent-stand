@@ -1,0 +1,13 @@
+LEM1
+T 3
+NOUN,slot=DAYS
+NOUN,slot=INFINITIVE_GAP
+NOUN,slot=ASKED_CHARS
+E 3
+|-срок|0
+|-интервал|1
+|-контекст|2
+P 1
+|0 1 2
+S 1
+0обещание 0
