@@ -1,4 +1,5 @@
 """Сборка автономного окна Кузницы с JDK 17. Архитектуру пакета определяет ОС сборки."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import tempfile
 import sys
 import zipfile
 
+import recovery
 import windows_product
 import core_setup
 import forge_setup as forge
@@ -38,26 +40,35 @@ def check_probes(root, kotlin, env, jars):
                     "com.uroboros.will.tasks.WindowsProbeKt", root], env=env, check=True, timeout=90)
 
 
-def catalogue(root, jar):
+def catalogue(root, jar, local=None):
     # The Linux setup and this package use exactly the same verified Forge sources.
     stage = root / "rules"
     stage.mkdir()
     src = stage / "source"
-    forge.checkout(src, forge.REVISION, forge.SELECTED)
+    if local is None:
+        forge.checkout(src, forge.REVISION, forge.SELECTED)
+    else:
+        src = local / "forge"
     forge.verify_sources(src)
     subprocess.run([sys.executable, "-I", "-B", "-S", start.ROOT / "windows_catalogue.py", src, jar],
                    check=True, timeout=60)
 
 
-def sandbox(root, jar):
+def sandbox(root, jar, local=None, cache=None):
     stage = root / "boundary"
     stage.mkdir()
     src = stage / "source"
-    forge.checkout(src, BOUNDARY, ("LICENSE", "NOTICE", "prostranstvo/portable"), repo=start.UPSTREAM)
+    if local is None:
+        forge.checkout(src, BOUNDARY, ("LICENSE", "NOTICE", "prostranstvo/portable"), repo=start.UPSTREAM)
+    else:
+        src = local / "sandbox"
     forge.verify_sources(src, BOUNDARY_FILES)
     image = stage / "image"
-    subprocess.run([sys.executable, "-I", "-B", "-S", src / "prostranstvo/portable/package.py", image, "--with-falcon"],
-                   check=True, timeout=600)
+    if local is None:
+        command = [src / "prostranstvo/portable/package.py", image, "--with-falcon"]
+    else:
+        command = [start.ROOT / "recovery_native.py", src, cache, image]
+    subprocess.run([sys.executable, "-I", "-B", "-S", *command], check=True, timeout=600)
     # The JAR pins portable/engine.sha256. The broker verifies each engine DLL during
     # staging for Falcon only. Arithmetic jobs never load or copy accelerator libraries.
     for name in ("probe.dll", "llama.dll", "ggml-cuda.dll", "cudart64_12.dll"):
@@ -103,22 +114,33 @@ def check_model_contract(root, kotlin, env, jars):
                     "checks.PortableTasksKt", kotlin, root], env=env, check=True, timeout=120)
 
 
-def build():
+def build(offline=None, *, check_only=False):
+    if offline is not None:
+        offline = offline.resolve(strict=True)
+        if not check_only and os.name == "nt" and not (offline / "native").is_dir():
+            raise ValueError("Нет материалов native для Windows. Для проверки ядра укажите --check-only.")
     start.STATE.mkdir(exist_ok=True)
     jdk = Path(os.environ["JAVA_HOME"]).resolve(strict=True)
     if not any(line.startswith('JAVA_VERSION="17.') for line in (jdk / "release").read_text().splitlines()):
         raise RuntimeError("Нужен JDK 17 со средством jpackage.")
-    kotlin = forge.compiler(True)
-    env = dict(os.environ, KOTLIN_HOME=str(kotlin), PATH=str(jdk / "bin") + os.pathsep + os.environ["PATH"])
     with tempfile.TemporaryDirectory(dir=start.STATE, prefix="plan-") as work:
         root = Path(work)
-        src = root / "sources"
-        forge.checkout(src, core_setup.REVISION, core_setup.SELECTED)
-        forge.verify_sources(src, core_setup.SOURCES)
         out = root / "build"
         out.mkdir()
-        core_setup.get_json(out / "json.jar")
-        catalogue(root, root / "rules.jar")
+        local = None
+        if offline is None:
+            kotlin = forge.compiler(True)
+            src = root / "sources"
+            forge.checkout(src, core_setup.REVISION, core_setup.SELECTED)
+            forge.verify_sources(src, core_setup.SOURCES)
+            core_setup.get_json(out / "json.jar")
+        else:
+            local = root / "inputs"
+            kotlin = recovery.stage(offline, local, BOUNDARY_FILES)
+            src = local / "core"
+            (local / "json.jar").rename(out / "json.jar")
+        env = dict(os.environ, KOTLIN_HOME=str(kotlin), PATH=str(jdk / "bin") + os.pathsep + os.environ["PATH"])
+        catalogue(root, root / "rules.jar", local)
         product = windows_product.compile_product(root, kotlin, env)
         core_setup.assemble(src, out, env, planner=True, product=product)
         jars = root / "lib"
@@ -130,8 +152,11 @@ def build():
         shutil.copyfile(product, jars / "product.jar")
         windows_product.bundle(root, jars / "alexander.jar", kotlin, env)
         check_probes(root, kotlin, env, jars)
-        isolated = sandbox(root, jars / "alexander.jar") if os.name == "nt" else None
         check_model_contract(root, kotlin, env, jars)
+        if check_only:
+            return "Проверены ядро, Кузница и тестовый исполнитель. Образ и GPU не проверялись."
+        cache = offline / "native" if offline is not None else None
+        isolated = sandbox(root, jars / "alexander.jar", local, cache) if os.name == "nt" else None
         subprocess.run(["jpackage", "--type", "app-image", "--name", "Alexander",
                         "--app-version", "1.0.0", "--input", jars, "--dest", root / "image",
                         "--main-jar", "alexander.jar", "--main-class", MAIN,
@@ -181,9 +206,15 @@ def build():
             subprocess.run([fixed / "Calculator.exe", "--check-repair"], cwd=fixed, check=True, timeout=60)
             subprocess.run([moved / "Calculator.exe", "--check"], cwd=moved, check=True, timeout=60)
         target = start.STATE / "Alexander"
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(target)
         package.rename(target)
     return target
 
 
 if __name__ == "__main__":
-    print(build())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--offline", type=Path, help="Собрать только из локальных материалов")
+    parser.add_argument("--check-only", action="store_true", help="Проверить сборку ядра без установки и GPU")
+    args = parser.parse_args()
+    print(build(args.offline, check_only=args.check_only))
