@@ -89,8 +89,12 @@ if __name__ == "__main__":
     group.add_argument("--feedback", action="store_true", help="Проверить программу с обратной связью")
     group.add_argument("--repair", action="store_true", help="Проверить повторный расчёт после цикла")
     group.add_argument("--transfer", action="store_true", help="Проверить программы после переноса пробы")
+    group.add_argument("--scale", action="store_true", help="Проверить автоматический выбор масштаба")
     args = parser.parse_args()
-    if args.transfer:
+    if args.scale:
+        import scale_examples
+        verify(args.folder.resolve(), args.compiler, scale_examples, scale_examples.rows, report=True)
+    elif args.transfer:
         import transfer_examples
         verify(args.folder.resolve(), args.compiler, transfer_examples, transfer_examples.rows, report=True)
     elif args.repair:

@@ -1,7 +1,7 @@
 """Переносим способ задать вопрос. Правка и ответ всегда местные."""
 from dataclasses import dataclass
 
-from construction import cycle_repair as repair
+from construction import cycle_bounds, cycle_repair as repair
 from construction.feedback_runtime import LIMIT, retry
 
 
@@ -77,20 +77,33 @@ class Decision:
         return self.plan.patch
 
 
-def diagnose(size, arcs, choose, ask, *, budget=4096):
+def diagnose(size, arcs, choose, ask, *, budget=4096, scales=None):
     """Одна дополнительная проба только без доказательства сходимости.
     ask получает новую доску лишь после двух воспроизведённых циклов.
     """
     arcs = tuple(arcs)
+
+    def certificate(patch):
+        bound = repair.convergence_bound(size, arcs, patch)
+        if scales is not None and (bound is None or bound > LIMIT):
+            for _, value in cycle_bounds.check(arcs, patch, scales(arcs)):
+                if value is not None and (bound is None or value < bound):
+                    bound = value
+                if bound is not None and bound <= LIMIT:
+                    break
+        return bound
+
     isolated = repair.requirements(arcs, repair.isolate(size, arcs))["cycle"]
     if not isolated:
         return Decision("no_cycle", None, None)
     initial = repair.search(arcs, isolated, mode="guided", depth=len(arcs), budget=budget)
     if initial.status != "candidate":
         return Decision(initial.status, initial, None)
-    bound = repair.convergence_bound(size, arcs, initial.patch)
+    bound = certificate(initial.patch)
     if bound is not None and bound <= LIMIT:
-        return Decision("candidate", initial, bound)
+        # В опыте с выбором масштаба граница без численного требования
+        # остаётся отдельным результатом. Выдавать такую правку нельзя.
+        return Decision("bounded" if scales is not None else "candidate", initial, bound)
 
     base = choose(size, arcs)
     if base is None:
@@ -114,7 +127,7 @@ def diagnose(size, arcs, choose, ask, *, budget=4096):
     plan = repair.search(arcs, cases, mode="guided", depth=len(arcs), budget=budget)
     bound, status = None, plan.status
     if status == "candidate":
-        bound = repair.convergence_bound(size, arcs, plan.patch)
+        bound = certificate(plan.patch)
         if bound is None or bound > LIMIT:
             status = "unproven"
     return Decision(status, plan, bound, base, expected, periods, cost)
