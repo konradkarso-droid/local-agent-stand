@@ -69,6 +69,7 @@ class Decision:
     expected: tuple | None = None
     periods: tuple = ()
     evaluations: int = 0
+    isolated: tuple = ()
 
     @property
     def patch(self):
@@ -77,21 +78,22 @@ class Decision:
         return self.plan.patch
 
 
+def certificate(size, arcs, patch, scales):
+    bound = repair.convergence_bound(size, arcs, patch)
+    if scales is not None and (bound is None or bound > LIMIT):
+        for _, value in cycle_bounds.check(arcs, patch, scales(arcs)):
+            if value is not None and (bound is None or value < bound):
+                bound = value
+            if bound is not None and bound <= LIMIT:
+                break
+    return bound
+
+
 def diagnose(size, arcs, choose, ask, *, budget=4096, scales=None):
     """Одна дополнительная проба только без доказательства сходимости.
     ask получает новую доску лишь после двух воспроизведённых циклов.
     """
     arcs = tuple(arcs)
-
-    def certificate(patch):
-        bound = repair.convergence_bound(size, arcs, patch)
-        if scales is not None and (bound is None or bound > LIMIT):
-            for _, value in cycle_bounds.check(arcs, patch, scales(arcs)):
-                if value is not None and (bound is None or value < bound):
-                    bound = value
-                if bound is not None and bound <= LIMIT:
-                    break
-        return bound
 
     isolated = repair.requirements(arcs, repair.isolate(size, arcs))["cycle"]
     if not isolated:
@@ -99,7 +101,7 @@ def diagnose(size, arcs, choose, ask, *, budget=4096, scales=None):
     initial = repair.search(arcs, isolated, mode="guided", depth=len(arcs), budget=budget)
     if initial.status != "candidate":
         return Decision(initial.status, initial, None)
-    bound = certificate(initial.patch)
+    bound = certificate(size, arcs, initial.patch, scales)
     if bound is not None and bound <= LIMIT:
         # В опыте с выбором масштаба граница без численного требования
         # остаётся отдельным результатом. Выдавать такую правку нельзя.
@@ -118,7 +120,7 @@ def diagnose(size, arcs, choose, ask, *, budget=4096, scales=None):
         return Decision("miss", initial, bound, base, None, periods, cost)
     expected = ask(base)
     if expected is None:
-        return Decision("need_goal", initial, bound, base, None, periods, cost)
+        return Decision("need_goal", initial, bound, base, None, periods, cost, tuple(isolated))
     expected = tuple(expected)
     if len(expected) != size or any(type(x) is not int for x in expected):
         raise ValueError("Требуются целые значения всех модулей")
@@ -127,7 +129,7 @@ def diagnose(size, arcs, choose, ask, *, budget=4096, scales=None):
     plan = repair.search(arcs, cases, mode="guided", depth=len(arcs), budget=budget)
     bound, status = None, plan.status
     if status == "candidate":
-        bound = certificate(plan.patch)
+        bound = certificate(size, arcs, plan.patch, scales)
         if bound is None or bound > LIMIT:
             status = "unproven"
     return Decision(status, plan, bound, base, expected, periods, cost)
