@@ -97,7 +97,7 @@ private val plans by lazy {
     }
 }
 
-private data class Probe(
+internal data class Probe(
     val id: String, val x: List<Int>, val goal: Int, val result: String, val read: String,
     val first: String, val text: String,
 ) {
@@ -144,7 +144,7 @@ private fun questions(probes: List<Probe>) = sequence {
 
 /** A full program must use the very same intermediate trees for both boards.
  * Forecasts only name a missing measurement. They never supply its value. */
-private fun solve(lines: List<String>): List<String> {
+internal fun solve(lines: List<String>, operations: List<Expr>? = null): List<String> {
     require(lines.size in 1..16 && lines.all { it.length in 1..160 })
     val (failures, observations) = lines.partition { it.startsWith("reject ") }
     val rejected = failures.map {
@@ -155,6 +155,9 @@ private fun solve(lines: List<String>): List<String> {
     val probes = observations.map(Probe::read)
     require(probes.isNotEmpty())
     val parses = parsers.mapNotNull { parser ->
+        // A consumer of Formula.root needs the original operand order even
+        // when an equivalent implementation is permitted.
+        if (operations != null && (parser.swap || parser.backwards)) return@mapNotNull null
         if (rejected.any { (id, n) -> parser.parse(id, n) != null }) return@mapNotNull null
         parser to probes.map { parser.parse(it.id, 4) ?: return@mapNotNull null }
     }
@@ -170,6 +173,9 @@ private fun solve(lines: List<String>): List<String> {
     }
     val values = buildList {
         for ((key, tests) in queries) for (plan in plans) {
+            // In contract mode select only the forward body here. PrecisionKt
+            // constructs the inverse separately, before any bodies are written.
+            if (operations != null && (plan.direct != operations || plan.side != Side.LEFT)) continue
             val out = tests.mapNotNull { plan.predict(it) }
             if (out.size == tests.size && probes.indices.all { matches(probes[it].result, out[it].value.toString()) })
                 add(Computation(plan, key, out))
@@ -197,7 +203,8 @@ private fun solve(lines: List<String>): List<String> {
         },
     )
     val trial = meeting.trial
-    println("parsers=" + parses.size + " syntax=" + syntax.size + " evaluations=" + queries.size * plans.size +
+    val evaluations = queries.size * (if (operations == null) plans.size else 1)
+    println("parsers=" + parses.size + " syntax=" + syntax.size + " evaluations=" + evaluations +
         " values=" + values.size + " reads=" + reads.size + " numeric=" + numeric.size +
         " joint=" + trial.candidates + " decision=" + trial.selection.decision +
         " forecast=" + trial.evaluations)
@@ -208,9 +215,14 @@ private fun solve(lines: List<String>): List<String> {
     val (l, r) = trial.selection.picks
     val form = syntax[l]
     val plan = numeric[r].plan
-    println("mirror=" + form.parser.swap + " signs=" + plan.direct + " walk=" + plan.walk + " inverse=" + plan.side)
+    println("mirror=" + form.parser.swap + " signs=" + plan.direct + " walk=" + plan.walk +
+        " inverse=" + if (operations == null) plan.side else "deferred")
     val (value, fits) = plan.render()
     return listOf(value, fits, form.printer.render(), form.parser.render())
+}
+
+internal fun directions(operations: List<Expr>) = Side.entries.map { side ->
+    plans.single { it.direct == operations && it.side == side }
 }
 
 fun main(args: Array<String>) {

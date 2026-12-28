@@ -2,6 +2,7 @@
 import hashlib
 import json
 import lzma
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "blueprint"), *sys.path]):
     import capture
+    import profile_rules
     import rebuild
 
 
@@ -99,6 +101,87 @@ def formula_example(secret):
                   for i, head in enumerate(capture.BLOCK_HEADS)]
     return (a + b"\n" + b + b"\n" + c + b"    }\n\n    fun value(x: List<Int>) = root.value(x)\n"
             + d + b"\n        private val catalogue by lazy { emptyList() }\n")
+
+
+class Precision(unittest.TestCase):
+    def test_restore_forwards_the_workload_and_budget(self):
+        manifest = dict(kind="desktop", version=4, files=[])
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, JAVA_HOME=folder), \
+                patch.dict(rebuild.TRUSTED, desktop=rebuild.tree_hash("desktop", [])), \
+                patch.object(rebuild, "unpack", return_value=manifest), patch.object(rebuild, "assemble") as call:
+            root = Path(folder)
+            rebuild.restore(root, root, root / "new", precision="trace", changes=1, profile="catalogue")
+            self.assertEqual(call.call_args.kwargs, dict(precision="trace", changes=1, profile="catalogue"))
+
+    def test_exact_is_separate_and_flexible_needs_pinned_v4(self):
+        manifest = dict(kind="desktop", version=4, files=[])
+        rebuild.check_precision(manifest, "exact", None, "custom")
+        with self.assertRaises(ValueError):
+            rebuild.check_precision(manifest, "exact", None, None, "catalogue")
+        for mode, changes, pin in (("behavior", 1, None), ("trace", 9, "custom"), ("exact", 0, None)):
+            with self.assertRaises(ValueError):
+                rebuild.check_precision(manifest, mode, changes, pin)
+        with patch.dict(rebuild.TRUSTED, desktop=rebuild.tree_hash("desktop", [])):
+            for mode in ("behavior", "trace"):
+                for changes in (None, 0, 1, 9):
+                    rebuild.check_precision(manifest, mode, changes, None)
+                for changes in (-1, 10, True):
+                    with self.assertRaises(ValueError):
+                        rebuild.check_precision(manifest, mode, changes, None)
+                for altered in (dict(version=3), dict(kind="mobile")):
+                    with self.assertRaises(ValueError):
+                        rebuild.check_precision({**manifest, **altered}, mode, None, None)
+                with self.assertRaises(ValueError):
+                    rebuild.check_precision(manifest, mode, None, rebuild.TRUSTED["desktop"])
+
+    def test_only_fits_may_vary(self):
+        self.assertEqual(rebuild.HOLES, capture.BLOCK_HOLES)
+        skeleton = capture.remove_bodies(formula_example(b"OLD"), formula=True)
+        fixed = formula_example(b"OLD").replace(b" = OLD1\n", rebuild.HOLES[1])
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+                rebuild, "FIXED", hashlib.sha256(fixed).hexdigest()):
+            root = Path(folder)
+            for i in range(4):
+                (root / str(i)).write_bytes(f" = OLD{i}\n".encode())
+            (root / "1").write_bytes(b" = newRule()\n")
+            self.assertEqual(rebuild.insert_bodies(skeleton, root),
+                             formula_example(b"OLD").replace(b"OLD1", b"newRule()"))
+            for damaged in (skeleton + b" ", skeleton + rebuild.HOLES[1],
+                            skeleton.replace(rebuild.HOLES[2], b"")):
+                with self.assertRaises(ValueError):
+                    rebuild.insert_bodies(damaged, root)
+            (root / "0").write_bytes(b" = otherRule()\n")
+            with self.assertRaises(ValueError):
+                rebuild.insert_bodies(skeleton, root)
+
+    def test_reflection_recomputes_subtraction_and_checks_both_boards(self):
+        class Forge:
+            @staticmethod
+            def rules(size):
+                return [("-", ("+", 0, 1), ("*", 2, 3))] * 266
+
+            @staticmethod
+            def value(t, x):
+                if type(t) is int:
+                    return x[t]
+                op, left, right = t
+                a, b = Forge.value(left, x), Forge.value(right, x)
+                return {"+": a + b, "-": a - b, "*": a * b}[op]
+
+            @staticmethod
+            def fits(t, x, goal):
+                return Forge.value(t, x) == goal
+
+        rows = list(profile_rules.profile(Forge))
+        self.assertEqual(len(rows), 4257)
+        self.assertEqual(rows[0], "10 4 21")
+        self.assertEqual(rows[1], "ab0cd21 2 3 5 7 -30 -30")
+        self.assertEqual(rows[2129], "dc2ba01 2 3 5 7 30 30")
+        self.assertEqual(list(profile_rules.profile(Forge, "catalogue")), rows[:2129])
+        with self.assertRaises(ValueError):
+            list(profile_rules.profile(Forge, "other"))
+        with patch.object(Forge, "fits", return_value=True), self.assertRaises(ValueError):
+            list(profile_rules.profile(Forge))
 
 
 class Format(unittest.TestCase):

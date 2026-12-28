@@ -81,28 +81,38 @@ class TermCheck {
         return stack[0];
     }
 
+    private static final class Meter extends AbstractList<Integer> {
+        private final List<Integer> inputs;
+        long reads;
+        Meter(List<Integer> inputs) { this.inputs = inputs; }
+        public int size() { return inputs.size(); }
+        public Integer get(int i) { reads++; return inputs.get(i); }
+    }
+
     private static void checkCatalogue(int n) {
         int[] domain = {-100, -5, -1, 0, 1, 2, 100};
         int count = 1;
         for (int i = 0; i < n; i++) count *= domain.length;
         var catalogue = Formula.Companion.all(n);
         if (catalogue.size() != (n == 3 ? 26 : 266)) throw new AssertionError("catalogue");
-        long rows = 0;
+        long rows = 0, reads = 0;
         for (int i = 0; i < count; i++) {
             var x = new ArrayList<Integer>();
             for (int j = 0, k = i; j < n; j++, k /= domain.length) x.add(domain[k % domain.length]);
+            var measured = new Meter(x);
             for (var formula : catalogue) {
                 String id = formula.getId();
                 int y = expected(id, x);
                 Formula.Term root = formula.getRoot();
                 if (y != root.value(x) || y != CompiledRulesKt.calculate(id, x)
-                        || !root.fits(x, y) || root.fits(x, y - 1L) || root.fits(x, y + 1L)
-                        || root.fits(x, Integer.MAX_VALUE) || root.fits(x, Integer.MIN_VALUE))
+                        || !root.fits(measured, y) || root.fits(measured, y - 1L) || root.fits(measured, y + 1L)
+                        || root.fits(measured, Integer.MAX_VALUE) || root.fits(measured, Integer.MIN_VALUE))
                     throw new AssertionError(id + " " + x);
                 rows++;
             }
+            reads += measured.reads;
         }
-        System.out.printf("inputs=%d rules=%d cases=%d goals=%d%n", n, catalogue.size(), rows, 5 * rows);
+        System.out.printf("inputs=%d rules=%d cases=%d goals=%d accesses=%d%n", n, catalogue.size(), rows, 5 * rows, reads);
     }
 
     public static void main(String[] args) {

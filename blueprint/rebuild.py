@@ -21,6 +21,12 @@ SEEDS = ["will/forge/ForgeCore.kt", "util/TextFold.kt", "memory/nav/LemmaDiction
 KOTLIN = "88b39213506532c816ff56348c07bbeefe0c8d18943bffbad11063cf97cac3e6"
 JSON_JAR = "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed"
 MAX_SIZE = 128 * 1024**2
+TARGET = "WindowsRules.kt"
+HOLES = (b"@term-value@\n", b"@term-fits@\n", b"@term-format@\n", b"@formula-parse@\n")
+# Две независимые сверки с закреплённой редакцией. Сначала без четырёх
+# тел, затем без единственного тела, которому разрешено отличаться.
+SKELETON = (6070, "6a74066376937d0cca0e06a6c3615ca4677be268a159c3debef502930210bf97")
+FIXED = "9e7e486b5068c48acab726e6e9bae2e3d0510e1b4b98d12142eee06e16a8fee1"
 
 # Сверены с независимым обходом Git до исполнения восстановленного кода.
 # Ключ составляется по путям, длинам, SHA-256 и признакам исполняемости.
@@ -155,7 +161,71 @@ def seed(work, manifest):
     return offset
 
 
-def assemble(work, result, manifest, compiler, env, library=None):
+def check_precision(manifest, precision, changes, expected, profile=None):
+    if precision == "exact":
+        if changes is not None or profile is not None:
+            raise ValueError("Для точного восстановления профиль и бюджет изменений не применяются")
+        return
+    if profile not in (None, "balanced", "catalogue"):
+        raise ValueError("Неизвестный профиль")
+    if (precision not in ("trace", "behavior") or manifest["version"] != 4 or
+            manifest["kind"] != "desktop" or expected is not None or
+            tree_hash("desktop", manifest["files"]) != TRUSTED["desktop"]):
+        raise ValueError("Для выбора реализации нужен закреплённый настольный чертёж версии 4")
+    if changes is not None and (type(changes) is not int or not 0 <= changes <= 9):
+        raise ValueError("Допустимо от 0 до 9 изменений")
+
+
+def insert_bodies(source, generated):
+    for i, hole in enumerate(HOLES):
+        if source.count(hole) != 1:
+            raise ValueError("Нарушена граница функции")
+        if i != 1:
+            source = source.replace(hole, (generated / str(i)).read_bytes())
+    if hashlib.sha256(source).hexdigest() != FIXED:
+        raise ValueError("Изменения за пределами Term.fits")
+    return source.replace(HOLES[1], (generated / "1").read_bytes())
+
+
+def realize(work, result, compiler, env, java, cp, precision, changes, manifest, profile):
+    # До этого места проверены все модули, включая зависимости program_build.
+    # В отдельном процессе импортируем конструктор только из этого снимка.
+    desktop = result / "inputs/forge/tools/forge/desktop"
+    samples = work / "profile"
+    with samples.open("xb") as out:
+        subprocess.run([sys.executable, "-IBS", "-X", "utf8", HERE / "profile_rules.py", desktop, profile],
+                       cwd=work, stdout=out, env=env, check=True, timeout=30)
+    generated = work / "generated"
+    subprocess.run([*java, cp, "com.uroboros.will.forge.PrecisionKt", precision,
+                    str(9 if changes is None else changes), samples],
+                   input=(HERE / "formula.txt").read_bytes(), cwd=generated,
+                   env=env, check=True, timeout=60)
+    target = result / TARGET
+    source = insert_bodies(target.read_bytes(), generated)
+    # Проверяем действительный класс из готового файла до выдачи дерева,
+    # в том числе при запуске без --build. Остальное приложение не требуется.
+    prefix, marker, _ = source.partition("/** Снимок после".encode())
+    if not marker:
+        raise ValueError("Не найден конец Formula")
+    (work / TARGET).write_bytes(prefix.replace(b"import com.uroboros.will.forge.RepairBoards\n", b""))
+    shutil.copyfile(compiler.with_name("json.jar"), work / "json.jar")
+    if digest(work / "json.jar") != JSON_JAR:
+        raise ValueError("Неверная версия json.jar")
+    home = work / "kotlinc"
+    subprocess.run([*java, home / "lib/*", "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+                    "-kotlin-home", home, "-nowarn", "-cp", "json.jar", TARGET, "-d", "candidate.jar"],
+                   cwd=work, env=env, check=True, timeout=180)
+    candidate = os.pathsep.join(("candidate.jar", "json.jar", str(home / "lib/kotlin-stdlib.jar")))
+    subprocess.run([*java, candidate, HERE / "BlockCheck.java", "--contract", precision, HERE / "formula.txt"],
+                   cwd=work, env=env, check=True, timeout=120)
+    target.write_bytes(source)
+    files = [row if row[0] != TARGET else [TARGET, len(source), digest(target), row[3]]
+             for row in manifest["files"]]
+    print("Точное совпадение дерева", "да" if files == manifest["files"] else "нет",
+          "SHA-256 дерева", tree_hash("desktop", files), flush=True)
+
+
+def assemble(work, result, manifest, compiler, env, library=None, precision="exact", changes=None, profile=None):
     refs = set(manifest.get("references", []))
     if refs and not library:
         raise ValueError("Для этого чертежа нужна библиотека --library")
@@ -192,6 +262,9 @@ def assemble(work, result, manifest, compiler, env, library=None):
     extra = [HERE / "Synthesize.kt", HERE / "Traversal.kt"] if functions else []
     if formula:
         extra.append(HERE / "FormulaBlock.kt")
+    flexible = precision != "exact"
+    if flexible:
+        extra.append(HERE / "Precision.kt")
     subprocess.run([*java, home / "lib/*", "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
                     "-kotlin-home", home, "-nowarn", "Reader.kt", "TextFold.kt", "ForgeCore.kt",
                     HERE / "Rebuild.kt", *extra, "-d", "forge.jar"], cwd=work, env=env, check=True, timeout=180)
@@ -201,10 +274,16 @@ def assemble(work, result, manifest, compiler, env, library=None):
         # суммы, ни исходные файлы в подборе не участвуют.
         generated = work / "generated"
         generated.mkdir()
-        solver, table = ("FormulaBlockKt", "formula.txt") if formula else ("SynthesizeKt", "term.txt")
-        subprocess.run([*java, cp, "com.uroboros.will.forge." + solver],
-                       input=(HERE / table).read_bytes(), cwd=generated,
-                       env=env, check=True, timeout=30)
+        if flexible:
+            for i, hole in enumerate(HOLES):
+                (generated / str(i)).write_bytes(hole)
+            local = [[name, *SKELETON, flag] if name == TARGET else [name, size, sha, flag]
+                     for name, size, sha, flag in local]
+        else:
+            solver, table = ("FormulaBlockKt", "formula.txt") if formula else ("SynthesizeKt", "term.txt")
+            subprocess.run([*java, cp, "com.uroboros.will.forge." + solver],
+                           input=(HERE / table).read_bytes(), cwd=generated,
+                           env=env, check=True, timeout=30)
     with (work / "sizes").open("w", encoding="ascii") as out:
         for _, size, _, _ in local:
             print(size, file=out)
@@ -226,10 +305,13 @@ def assemble(work, result, manifest, compiler, env, library=None):
         src.rename(dest)
         if executable:
             dest.chmod(0o755)
+    if flexible:
+        realize(work, result, compiler, env, java, cp, precision, changes, manifest, profile or "balanced")
     print("Проверены файлы", len(manifest["files"]), flush=True)
 
 
-def restore(data, tools, target, build=False, check=False, expected=None, library=None):
+def restore(data, tools, target, build=False, check=False, expected=None, library=None,
+            precision="exact", changes=None, profile=None):
     target = target.absolute()
     if target.exists() or target.is_symlink():
         raise FileExistsError(target)
@@ -241,9 +323,11 @@ def restore(data, tools, target, build=False, check=False, expected=None, librar
         result = work / "out"
         result.mkdir()
         manifest = unpack(data, work, expected)
+        check_precision(manifest, precision, changes, expected, profile)
         if (build or check) and manifest["kind"] == "mobile":
             raise ValueError("Мобильный комплект восстанавливает только дерево")
-        assemble(work, result, manifest, tools / "compiler.zip", env, library)
+        assemble(work, result, manifest, tools / "compiler.zip", env, library,
+                 precision=precision, changes=changes, profile=profile)
         if build or check:
             project = result / "desktop" if manifest["kind"] == "pair" else result
             inputs = project / "inputs"
@@ -272,8 +356,14 @@ if __name__ == "__main__":
     parser.add_argument("--tools", type=Path, default=HERE / "inputs")
     parser.add_argument("--library", type=Path, help="Дерево мобильных исходников для внешних ссылок")
     parser.add_argument("--expected", help="Отдельно сохранённая сумма дерева для собственной версии")
+    parser.add_argument("--precision", choices=("exact", "trace", "behavior"), default="exact",
+                        help="Точное дерево, сохранение наблюдений либо только контракт формулы")
+    parser.add_argument("--max-changes", type=int, help="Сколько правил обхода можно менять, 0–9")
+    parser.add_argument("--profile", choices=("balanced", "catalogue"),
+                        help="Подбор на формулах с отражениями (по умолчанию) или только на каталоге")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--build", action="store_true")
     mode.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    restore(args.data, args.tools, args.target, args.build, args.check, args.expected, args.library)
+    restore(args.data, args.tools, args.target, args.build, args.check, args.expected, args.library,
+            args.precision, args.max_changes, args.profile)

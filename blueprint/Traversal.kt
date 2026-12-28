@@ -87,7 +87,7 @@ internal data class Prediction(val value: Int, val reads: String, val first: Cha
 internal class Candidate(
     val walk: Walk, val side: Side?, val direct: List<Expr>, val inverse: List<Inverse>,
 ) {
-    fun predict(q: Query): Prediction? {
+    fun predict(q: Query, route: ((Node) -> Candidate)? = null): Prediction? {
         val reads = StringBuilder()
         fun value(t: Node): Int {
             if (t.leaf) {
@@ -118,9 +118,10 @@ internal class Candidate(
                 value(t)
                 return
             }
-            val known = if (side == Side.LEFT) t.right!! else t.left!!
-            val pending = if (side == Side.LEFT) t.left!! else t.right!!
-            val next = inverse[t.index].next(value(known), goal) ?: return
+            val step = route?.invoke(t) ?: this
+            val known = if (step.side == Side.LEFT) t.right!! else t.left!!
+            val pending = if (step.side == Side.LEFT) t.left!! else t.right!!
+            val next = step.inverse[t.index].next(value(known), goal) ?: return
             follow(pending, next)
         }
         follow(root, q.goal)
