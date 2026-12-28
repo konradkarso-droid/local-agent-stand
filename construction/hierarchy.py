@@ -266,7 +266,7 @@ def alternate_checks(root, calls, make_row, history):
 
 
 def solve(workshops, n, ask, control, *, dense=False, budget=4096, sketch=None, recover=True,
-          substitutes=True, alternate=True, network=None):
+          substitutes=True, alternate=True, network=None, retain_probes=False):
     """По умолчанию известны только размер и ответы на заданные вопросы.
     Отдельный режим частичного чертежа получает лишь группы нижнего уровня."""
     if type(n) is not int or not 6 <= n <= 64:
@@ -366,4 +366,7 @@ def solve(workshops, n, ask, control, *, dense=False, budget=4096, sketch=None, 
         seen.add(x)
         if root.value(forge, x) != y:
             return finish("veto")
-    return finish("candidate", root=root, calls=tuple(calls))
+    result = finish("candidate", root=root, calls=tuple(calls))
+    if retain_probes:
+        result["probes"] = {c.slots: rows for c, rows in zip(calls, inverse, strict=True)}
+    return result

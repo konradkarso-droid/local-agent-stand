@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 from construction import composition_demo, hierarchy as tree, hierarchy_demo, hierarchy_study as lab
 from construction import shared, shared_demo, shared_study as graphs
+from construction import feedback, feedback_demo, feedback_study as feedback_lab
 from construction.settlement import Link
 
 
@@ -284,3 +285,136 @@ class SharedResults(unittest.TestCase):
             self.assertEqual(main.count("compute_rule1("), 3)
             self.assertEqual(helpers.count("compute_rule1("), 1)
             self.assertIn("rule1 + rule2 + rule3", main)
+
+
+class FeedbackTests(unittest.TestCase):
+    ws = {3: Shop()}
+
+    @staticmethod
+    def arcs(spec):
+        return tuple((i, j, *rule, t) for i, j, rule, t in spec[2])
+
+    def test_constant_total_is_not_a_stable_board(self):
+        arc = self.arcs(feedback_lab.examples.MASK)
+        result = feedback.run((50, 50, 50), arc)
+        self.assertEqual(result.states, ((50, 50, 50), (47, 50, 53), (50, 50, 53), (47, 50, 53)))
+        self.assertEqual(("cycle", 3, 2, None),
+                         (result.status, result.steps, result.period, result.answer))
+        self.assertEqual(sum(result.states[0]), sum(result.states[1]))
+
+    def test_limit_has_no_answer_and_last_step_is_verified(self):
+        arcs = self.arcs(feedback_lab.examples.WAVE)
+        for limit in (0, 1, 15):
+            board = feedback.run((50,)*16, arcs, limit)
+            self.assertEqual((board.status, board.steps, board.answer), ("limit", limit, None))
+        result = feedback.run((50,)*16, arcs, 16)
+        self.assertEqual((result.status, result.steps, result.answer), ("stable", 16, 815))
+        self.assertEqual(result.evaluations, 29)
+        for limit in (True, -1, 33):
+            with self.assertRaises(ValueError):
+                feedback.run((50,)*16, arcs, limit)
+
+    def test_period_seven_and_rule_order(self):
+        arcs = self.arcs(feedback_lab.examples.SEVEN)
+        board = feedback.run((50,)*4, arcs, limit=7)
+        self.assertEqual((board.status, board.period), ("cycle", 7))
+        self.assertEqual(feedback.run((50,)*4, tuple(reversed(arcs)), limit=7), board)
+        self.assertEqual(feedback.run((50,)*4, arcs, limit=6).status, "limit")
+
+    def test_list_index_and_full_replay(self):
+        for spec in (feedback_lab.examples.CHAIN, feedback_lab.examples.SEVEN):
+            arcs = self.arcs(spec)
+            for x in product((48, 49, 50, 51, 52), repeat=4):
+                indexed = feedback.run(x, arcs)
+                full = feedback.run(x, arcs, selective=False)
+                scan = feedback.run(x, arcs, indexed=False)
+                self.assertEqual(indexed.states, full.states)
+                self.assertEqual(indexed.states, scan.states)
+                self.assertLessEqual(indexed.evaluations, full.evaluations)
+                self.assertLessEqual(indexed.visits, scan.visits)
+
+    def test_concurrent_updates_do_not_accumulate(self):
+        arcs = ((0, 1, 50, 50, 3, 0), (0, 2, 50, 50, -3, 0))
+        result = feedback.run((50,)*3, arcs)
+        self.assertEqual((result.status, result.answer, result.steps), ("stable", 150, 1))
+        self.assertEqual(feedback.run((50, 50, 49), arcs).answer, 152)
+        with self.assertRaises(ValueError):
+            feedback.run((50,)*3, ((0, 1, 50, 50, -3, 2),))
+
+    def test_one_missing_direction_requests_one_read(self):
+        spec = feedback_lab.examples.MASK
+        static = feedback_lab.prepare(self.ws, spec)
+        blind, _ = feedback_lab.attempt(self.ws, spec, static, "blind")
+        self.assertEqual(blind["status"], "ambiguous")
+        with self.assertRaises(ValueError):
+            feedback_demo.graph(blind)
+        result, routed = feedback_lab.attempt(self.ws, spec, static)
+        self.assertEqual(result["status"], "candidate")
+        self.assertEqual(result["arcs"], self.arcs(spec))
+        self.assertEqual(routed["costs"]["local"], 1)
+        self.assertEqual(routed["costs"]["by_pair"], 1)
+        self.assertEqual(routed["costs"]["cached_maps"], 3)
+        data = feedback_demo.graph(result)
+        self.assertEqual(len(data["steps"]), 3)
+        self.assertEqual(len(data["feedback"]), 2)
+        for py in (True, False):
+            main, helpers = composition_demo.render(data, py)
+            self.assertNotIn("compute_rule", main)
+            self.assertIn("finish", main)
+            self.assertIn("cycle", helpers)
+
+    def test_triple_opens_next_rule_without_hint(self):
+        spec = feedback_lab.examples.WAVE
+        static = feedback_lab.prepare(self.ws, spec)
+        result, routed = feedback_lab.attempt(self.ws, spec, static)
+        self.assertEqual(routed["costs"]["by_triple"], 14)
+        self.assertEqual(routed["costs"]["local"], 1)
+        self.assertEqual(result["arcs"], self.arcs(spec))
+
+    def test_unknown_inconsistent_and_exhausted(self):
+        spec = feedback_lab.examples.MASK
+        static = feedback_lab.prepare(self.ws, spec)
+        no = Mock(side_effect=AssertionError)
+        for expected, response in (("unanswered", None), ("conflict", -999)):
+            r = feedback.route(static, self.ws[3], lambda _: response, no)
+            self.assertEqual(r["status"], expected)
+        self.assertEqual(feedback.route(static, self.ws[3], no, no, budget=0)["status"], "limit")
+        no.assert_not_called()
+        for bad in (True, -1, 257):
+            with self.assertRaises(ValueError):
+                feedback.route(static, self.ws[3], no, no, budget=bad)
+
+    def test_trajectory_veto_does_not_teach(self):
+        spec = feedback_lab.examples.MASK
+        static = feedback_lab.prepare(self.ws, spec)
+        _, routed = feedback_lab.attempt(self.ws, spec, static)
+        before = routed["observations"]
+        def invalid(used, proposed, labels):
+            self.assertTrue(set(static["held"]).issubset(used))
+            rows = feedback_lab.examples.shared.trees.items.controls(9, tuple(used) + proposed)
+            return [(x, ((0, 0, 0),)) for x in (*proposed, *rows[:5-len(proposed)])]
+        result = feedback.certify(static, self.ws[3], routed, invalid)
+        self.assertEqual(result["status"], "veto")
+        self.assertEqual(before, routed["observations"])
+        with self.assertRaises(ValueError):
+            feedback_demo.graph(result)
+
+    def test_equal_totals_do_not_define_receiver(self):
+        edges = [(0, 1, (42, 42, 3), 0), (1, 2, (42, 42, 3), 1)]
+        other = [(0, 1, (42, 42, 3), 1), (1, 2, (42, 42, 3), 2)]
+        a, b = [feedback_lab.examples.flat(3, rules) for rules in (edges, other)]
+        for base in product((0, 41, 42, 43), repeat=3):
+            totals = [tuple(map(sum, feedback.run(base, self.arcs(spec)).states)) for spec in (a, b)]
+            self.assertEqual(*totals)
+        original = feedback_lab.prepare(self.ws, a)
+        for spec in (a, b):
+            blind, _ = feedback_lab.attempt(self.ws, spec, original, "blind")
+            self.assertEqual(blind["status"], "ambiguous")
+            result, _ = feedback_lab.attempt(self.ws, spec, original)
+            self.assertEqual(result["arcs"], self.arcs(spec))
+
+    def test_reuse_keeps_no_old_values_and_invalidates_changed_rules(self):
+        x = self.arcs(feedback_lab.examples.MASK)
+        y = ((0, 1, 48, 50, 3, 0), (1, 2, 50, 50, -3, 1))
+        for arcs, v in ((x, 50), (x, 49), (y, 50), (x, 50)):
+            self.assertEqual(feedback.run((v,)*3, arcs), feedback.run((v,)*3, arcs, reuse=False))
