@@ -23,22 +23,36 @@ def archive(scale="upstream"):
     return transfer.learn("#43/04", 4, rules(old.RING), old.START[3], old.GOAL[3], scale=scale)
 
 
-def build(ws, index, *, pattern, suite=examples, auto=None):
+def build(ws, index, *, pattern, suite=examples, auto=None, clarify=False, allow_rounds=False):
     spec, known = suite.DEMO[index]
     static = feedback_study.prepare(ws, spec)
     result, _ = feedback_study.attempt(ws, spec, static)
     data = feedback_demo.graph(result)
     order = feedback_study.check_graph(result, spec)
 
-    def ask(base):
-        # Требование вычисляет сторона задания, в её порядке модулей.
+    def ordered(base):
         original = [0]*len(order)
         for i, value in zip(order, base):
             original[i] = value
-        goal = examples.goal(rules(spec), original)
+        return tuple(original)
+
+    def ask(base):
+        # Требование вычисляет сторона задания, в её порядке модулей.
+        goal = (suite if clarify else examples).goal(rules(spec), ordered(base))
         return tuple(goal[i] for i in order)
 
-    if auto is None:
+    if clarify:
+        from construction import cycle_questions
+
+        def read(query):
+            module = order[query.module] if query.module is not None else None
+            original = cycle_questions.Question(ordered(query.base), module, query.rounds)
+            return suite.answer(suite.DEMO[index], original)
+
+        report = cycle_questions.inquire(auto, len(order), data["feedback"], ask, read,
+                                         allow_rounds=allow_rounds)
+        decision = report.decision
+    elif auto is None:
         decision = transfer.diagnose(len(order), data["feedback"],
                                      partial(transfer.propose, pattern), ask)
     else:
@@ -57,6 +71,11 @@ def build(ws, index, *, pattern, suite=examples, auto=None):
                           bound=decision.bound, probe_evaluations=decision.evaluations)
     if auto is not None:
         data["repair"].update(scale=auto.projection, checked=auto.checked, views=auto.views)
+    if clarify:
+        data["repair"].update(questions=[dict(base=s.question.base, module=s.question.module,
+                                             rounds=s.question.rounds, answer=s.answer,
+                                             left=s.left) for s in report.steps],
+                              costs=report.costs)
     raw = next(suite.rows(len(data["inputs"]), index+1))
     if tuple(node.value(ws[3].forge, raw) for node in result["root"].roots) != decision.probe:
         raise ValueError("Проба не воспроизвелась на первичных входах")

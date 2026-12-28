@@ -89,6 +89,7 @@ class Selection:
         self.checked = []
         self.projection = None
         self.views = 0
+        self.other_probes = ()
 
     def order(self, arcs):
         # P06 запрещает ускорение ценой замедления любого известного случая.
@@ -99,6 +100,7 @@ class Selection:
             yield name
 
     def choose(self, size, arcs):
+        self.other_probes = ()
         full = cycle_transfer.propose(self.pattern, size, arcs)
         if full is not None:
             self.projection = self.pattern.scale
@@ -115,7 +117,10 @@ class Selection:
         if not costs:
             return None
         self.projection = "window"
-        return self.p06.best_cost(costs, next(iter(costs)))
+        first = self.p06.best_cost(costs, next(iter(costs)))
+        # Сам выборщик по-прежнему проверяет только один вход.
+        self.other_probes = tuple(row for row in sorted(costs, key=costs.get) if row != first)[:16]
+        return first
 
     def diagnose(self, size, arcs, ask, *, budget=4096):
         return cycle_transfer.diagnose(size, arcs, self.choose, ask, budget=budget, scales=self.order)
