@@ -52,6 +52,7 @@ def catalogue(root, jar, local=None):
     forge.verify_sources(src)
     subprocess.run([sys.executable, "-I", "-B", "-S", start.ROOT / "windows_catalogue.py", src, jar],
                    check=True, timeout=60)
+    return src
 
 
 def sandbox(root, jar, local=None, cache=None):
@@ -104,7 +105,8 @@ def check_model_contract(root, kotlin, env, jars):
     subprocess.run(["java", "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", str(kotlin / "lib/*"),
                     "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", kotlin,
                     "-cp", cp + os.pathsep + str(kotlin / "lib/kotlin-compiler.jar"), "-d", probe,
-                    start.ROOT / "tests/PortableModel.kt", start.ROOT / "tests/PortableTasks.kt"],
+                    start.ROOT / "tests/PortableModel.kt", start.ROOT / "tests/PortableTasks.kt",
+                    start.ROOT / "construction/CatalogueProbe.kt"],
                    env=env, check=True, timeout=120)
     subprocess.run(["java", "-Xmx384m", "-Dfile.encoding=UTF-8", "-cp", cp + os.pathsep + str(probe),
                     "checks.PortableModelKt"], env=env, check=True, timeout=30)
@@ -112,6 +114,7 @@ def check_model_contract(root, kotlin, env, jars):
     test_cp = os.pathsep.join((cp, str(probe), str(kotlin / "lib/*")))
     subprocess.run(["java", "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", test_cp,
                     "checks.PortableTasksKt", kotlin, root], env=env, check=True, timeout=120)
+    return cp + os.pathsep + str(probe)
 
 
 def build(offline=None, *, check_only=False):
@@ -140,7 +143,7 @@ def build(offline=None, *, check_only=False):
             src = local / "core"
             (local / "json.jar").rename(out / "json.jar")
         env = dict(os.environ, KOTLIN_HOME=str(kotlin), PATH=str(jdk / "bin") + os.pathsep + os.environ["PATH"])
-        catalogue(root, root / "rules.jar", local)
+        catalogue_src = catalogue(root, root / "rules.jar", local)
         product = windows_product.compile_product(root, kotlin, env)
         core_setup.assemble(src, out, env, planner=True, product=product)
         jars = root / "lib"
@@ -152,7 +155,7 @@ def build(offline=None, *, check_only=False):
         shutil.copyfile(product, jars / "product.jar")
         windows_product.bundle(root, jars / "alexander.jar", kotlin, env)
         check_probes(root, kotlin, env, jars)
-        check_model_contract(root, kotlin, env, jars)
+        probe_cp = check_model_contract(root, kotlin, env, jars)
         if check_only:
             return "Проверены ядро, Кузница и тестовый исполнитель. Образ и GPU не проверялись."
         cache = offline / "native" if offline is not None else None
@@ -191,6 +194,11 @@ def build(offline=None, *, check_only=False):
             finally:
                 worker.write_bytes(original)
             subprocess.run(probe, cwd=package, check=True, timeout=70)
+            # Проверка всего условного плана с тем же каталогом и изолированным
+            # обработчиком. В приложение попадает только штатный product.jar.
+            subprocess.run([sys.executable, "-I", "-B", "-S", "-X", "utf8",
+                            start.ROOT / "tests/accept_plan.py", catalogue_src, probe_cp,
+                            package / "app/sandbox"], env=env, check=True, timeout=360)
             proof = root / "proof"
             proof.mkdir()
             subprocess.run([exe, "--check-calculator", proof], cwd=package, check=True, timeout=70)

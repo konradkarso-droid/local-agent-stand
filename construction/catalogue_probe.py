@@ -74,13 +74,14 @@ def split_once(forge, tree, n):
     return None
 
 
-def check(command, binding, plan, n, base, expected):
+def check(command, binding, plan, n, base, expected, *, rows=None):
     if (plan.low, plan.high) != (0, -4) or plan.axis is None:
         raise ValueError("Проба поддерживает только два условия с единственной скидкой 4")
     op, a, b = plan.piece
     args = [binding.rule, "".join(map(str, binding.slots)), op, a, b, plan.outer, plan.axis, plan.inner]
     args.extend(binding.join)
-    rows = list(product(lab.samples.GRID, repeat=n))
+    if rows is None:
+        rows = list(product(lab.samples.GRID, repeat=n))
     data = "".join(" ".join(map(str, x)) + "\n" for x in rows)
     out = subprocess.check_output([*command, *map(str, args)], input=data, text=True, timeout=60)
     for x, line in zip(rows, out.splitlines(), strict=True):
