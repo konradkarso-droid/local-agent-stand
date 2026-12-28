@@ -188,7 +188,7 @@ def assemble(work, result, manifest, compiler, env, library=None):
     java = [Path(env["JAVA_HOME"]) / "bin" / ("java.exe" if os.name == "nt" else "java"),
             "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp"]
     functions = manifest["version"] == 3
-    extra = [HERE / "Synthesize.kt"] if functions else []
+    extra = [HERE / "Synthesize.kt", HERE / "Traversal.kt"] if functions else []
     subprocess.run([*java, home / "lib/*", "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
                     "-kotlin-home", home, "-nowarn", "Reader.kt", "TextFold.kt", "ForgeCore.kt",
                     HERE / "Rebuild.kt", *extra, "-d", "forge.jar"], cwd=work, env=env, check=True, timeout=180)

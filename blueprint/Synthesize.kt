@@ -3,8 +3,8 @@ package com.uroboros.will.forge
 import java.io.File
 
 /**
- * Restricted grammar for binary trees. The search gets anonymous tags and observations
- * on two leaves. No source, inventory, test evaluator or digest is a search input.
+ * Restricted grammar for binary trees. The search gets anonymous tags and observations.
+ * No source, inventory, test evaluator or digest is a search input.
  */
 private data class Sample(val tag: Int, val a: Int, val b: Int, val output: Int,
                           val goal: Int? = null, val accepts: Boolean? = null)
@@ -18,7 +18,7 @@ private fun parse(line: String): Sample {
     return Sample(v[0], v[1], v[2], v[3], v[4], v[5] == 1)
 }
 
-private enum class Expr {
+internal enum class Expr {
     FIRST, SECOND, ADD, SUBTRACT, REVERSED, MULTIPLY;
 
     fun eval(a: Int, b: Int) = when (this) {
@@ -40,7 +40,7 @@ private enum class Expr {
     }
 }
 
-private enum class OnZero(val code: String) {
+internal enum class OnZero(val code: String) {
     REJECT("false"), ACCEPT("true"), CHECK_GOAL("goal == 0L");
 
     fun test(goal: Int) = when (this) {
@@ -51,19 +51,24 @@ private enum class OnZero(val code: String) {
 }
 
 /** Candidates for a relational fold. Division needs both a zero policy and a rounding policy. */
-private sealed interface Inverse {
+internal sealed interface Inverse {
+    // null means that the answer is known without reading the remaining child.
+    fun next(known: Int, goal: Int): Int?
     fun test(a: Int, b: Int, goal: Int): Boolean
     fun render(recurse: (String) -> String): String
 
     data class Ordinary(val expr: Expr) : Inverse {
-        override fun test(a: Int, b: Int, goal: Int) = a == expr.eval(goal, b)
+        override fun next(known: Int, goal: Int) = expr.eval(goal, known)
+        override fun test(a: Int, b: Int, goal: Int) = a == next(b, goal)
         override fun render(recurse: (String) -> String) = recurse(expr.render("goal", "known"))
     }
 
     data class Divide(val zero: OnZero, val exact: Boolean) : Inverse {
+        override fun next(known: Int, goal: Int) =
+            if (known == 0 || (exact && goal % known != 0)) null else goal / known
         override fun test(a: Int, b: Int, goal: Int): Boolean {
             if (b == 0) return zero.test(goal)
-            return (!exact || goal % b == 0) && a == goal / b
+            return next(b, goal) == a
         }
 
         override fun render(recurse: (String) -> String): String {
@@ -101,7 +106,7 @@ private fun <C, T : Any> infer(
  * Each pair must agree on every exact result and reject its alternatives. Bounded check,
  * not a proof over all integers. The check cannot certify the meaning of either tag.
  */
-private fun link(tag: Int, forward: List<Expr>, backward: List<Inverse>): Pair<Expr, Inverse> {
+private fun link(tag: Int, forward: List<Expr>, backward: List<Inverse>, side: Side): Pair<Expr, Inverse> {
     check(forward.isNotEmpty() && backward.isNotEmpty()) { "EXHAUSTED tag=$tag" }
     var checks = 0
     fun agrees(expr: Expr, test: Inverse): Boolean {
@@ -109,7 +114,7 @@ private fun link(tag: Int, forward: List<Expr>, backward: List<Inverse>): Pair<E
             val value = expr.eval(a, b)
             for (goal in -17..17) {
                 checks++
-                if (test.test(a, b, goal) != (goal == value)) return false
+                if (side.test(test, a, b, goal) != (goal == value)) return false
             }
         }
         return true
@@ -117,12 +122,12 @@ private fun link(tag: Int, forward: List<Expr>, backward: List<Inverse>): Pair<E
     val decision = ForgeCore.select(listOf(forward.size, backward.size), ForgeCore.Profile.DESKTOP) { ids ->
         ids.size < 2 || agrees(forward[ids[0]], backward[ids[1]])
     }
-    println("joint[$tag] " + decision.decision + " relation_checks=$checks")
+    println("joint[$side,$tag] " + decision.decision + " relation_checks=$checks")
     check(decision.decision == ForgeCore.Decision.UNIQUE) { "tag=$tag " + decision.decision }
     return forward[decision.picks[0]] to backward[decision.picks[1]]
 }
 
-private fun cases(arms: List<String>, otherwise: String, indent: String): String {
+internal fun cases(arms: List<String>, otherwise: String, indent: String): String {
     val labels = "+-*"
     return buildString {
         appendLine("when (symbol) {")
@@ -135,8 +140,11 @@ private fun cases(arms: List<String>, otherwise: String, indent: String): String
 }
 
 fun main() {
-    val samples = generateSequence(::readLine).take(65).map(::parse).toList()
+    val lines = generateSequence(::readLine).take(81).toList()
+    val (observations, arithmetic) = lines.partition { it.startsWith("tree ") }
+    val samples = arithmetic.map(::parse)
     require(samples.size in 1..64)
+    require(observations.size <= 16)
     val groups = (0..2).map { tag -> samples.filter { it.tag == tag } }
     val inverse = Expr.entries.map { Inverse.Ordinary(it) } +
         OnZero.entries.flatMap { zero -> listOf(false, true).map { Inverse.Divide(zero, it) } }
@@ -144,26 +152,18 @@ fun main() {
     val forward = groups.mapIndexed { i, rows ->
         infer("value[$i]", Expr.entries, rows, { e, s -> e.eval(s.a, s.b) }, Sample::output)
     }
-    val backward = groups.mapIndexed { i, rows ->
-        infer("fits[$i]", inverse, rows.filter { it.goal != null },
-            { rule, s -> rule.test(s.a, s.b, checkNotNull(s.goal)) }, { checkNotNull(it.accepts) })
+    val backwards = Side.entries.associateWith { side ->
+        groups.mapIndexed { i, rows ->
+            infer("fits[$side,$i]", inverse, rows.filter { it.goal != null },
+                { rule, s -> side.test(rule, s.a, s.b, checkNotNull(s.goal)) }, { checkNotNull(it.accepts) })
+        }
     }
-
-    val (direct, reverse) = groups.indices.map { link(it, forward[it], backward[it]) }.unzip()
-
-    // Kotlin adapter for the declared tree API. Names, recursion direction and leaf binding
-    // are part of the adapter. The choice of operations and guards comes from the search.
-    val leaf = "x[symbol - 'a']"
-    val forwardArms = direct.map { it.render("left!!.value(x)", "right!!.value(x)") }
-    val reverseArms = reverse.map { rule -> rule.render { arg -> "left.fits(x, $arg)" } }
-    val value = " = " + cases(forwardArms, leaf, "        ") + "\n"
-    val fits = buildString {
-        appendLine(" {")
-        appendLine("            if (left == null) return $leaf.toLong() == goal")
-        appendLine("            val known = right!!.value(x).toLong()")
-        appendLine("            return " + cases(reverseArms, "false", "            "))
-        appendLine("        }")
+    val linked = backwards.mapValues { (side, rules) ->
+        groups.indices.map { link(it, forward[it], rules[it], side) }.unzip()
     }
+    val direct = linked.values.map { it.first }.distinct().single()
+    val reverse = linked.mapValues { it.value.second }
+    val (value, fits) = inferTraversal(direct, reverse, observations)
     File("0").writeText(value)
     File("1").writeText(fits)
 }
