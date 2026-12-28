@@ -91,8 +91,12 @@ if __name__ == "__main__":
     group.add_argument("--transfer", action="store_true", help="Проверить программы после переноса пробы")
     group.add_argument("--scale", action="store_true", help="Проверить автоматический выбор масштаба")
     group.add_argument("--questions", action="store_true", help="Проверить сборку после уточнений")
+    group.add_argument("--process", action="store_true", help="Проверить программы со скрытой первой проверкой")
     args = parser.parse_args()
-    if args.questions:
+    if args.process:
+        import process_examples
+        verify(args.folder.resolve(), args.compiler, process_examples)
+    elif args.questions:
         import question_examples
         verify(args.folder.resolve(), args.compiler, question_examples, question_examples.rows, report=True)
     elif args.scale:
