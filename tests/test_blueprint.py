@@ -21,6 +21,21 @@ def example_core(spec):
 
 
 class Patterns(unittest.TestCase):
+    def test_function_bodies_are_removed_before_indexing(self):
+        value, fits = capture.SIGNATURES
+        def fragment(a, b):
+            return (value + a + b"\n" + fits + b + b"\n        fun format(names: List<String>)")
+        erased = capture.remove_bodies(fragment(b" = SECRET_A\n", b" {\nSECRET_B\n}\n"))
+        other = capture.remove_bodies(fragment(b" = different\n", b" = false\n"))
+        self.assertEqual(erased, other)
+        self.assertNotIn(b"SECRET", erased)
+        for marker in capture.HOLES:
+            self.assertEqual(erased.count(marker), 1)
+        with self.assertRaises(ValueError):
+            capture.remove_bodies(erased)
+        with self.assertRaises(ValueError):
+            capture.remove_bodies(fragment(b" = 1\n", b" = true\n") + fits)
+
     def test_links_types_and_spelling(self):
         def form(line):
             return capture.shape(line)[0]
@@ -82,6 +97,9 @@ class Format(unittest.TestCase):
                 (self.source / name).unlink()
         with self.assertRaises(FileExistsError):
             capture.capture(self.source, self.source / "own", "desktop")
+        (self.source / "file.kt").touch()
+        with self.assertRaisesRegex(ValueError, "WindowsRules"):
+            capture.capture(self.source, self.root / "output", "mobile", functions=True)
 
     def test_paths(self):
         for path in ["../run", "a/../b", "/a", "C:/bad", "one\\two", "a/nUL.txt",
@@ -124,13 +142,32 @@ class Format(unittest.TestCase):
             rebuild.seed(work, manifest)
             self.assertEqual((work / "ForgeCore.kt").read_bytes(), core)
 
+        # Two different bodies, same declarations. Only the inventory (the final
+        # external check) may change. No slot in any of the four streams can depend
+        # on the erased text, its shape, length or its repetitions.
+        target = self.source / capture.TARGET
+        for i, secret in enumerate([b"FIRST", b"A_LONGER_UNRELATED_NAME"]):
+            target.write_bytes(capture.SIGNATURES[0] + b" = " + secret + b"\n\n" +
+                               capture.SIGNATURES[1] + b" = " + secret + b"\n\n" +
+                               b"        fun format(names: List<String>)")
+            data = self.root / str(i)
+            stats = capture.capture(self.source, data, "desktop", functions=True)
+            self.assertGreater(stats["function_bytes"], 0)
+            self.assertEqual(rebuild.unpack(self.root / str(i), self.fresh(), stats["tree_sha256"])["version"], 3)
+        for part in ("book", "values", "parts", "plan", "inventory"):
+            def read(i):
+                return (self.root / str(i) / (part + ".xz")).read_bytes()
+            self.assertEqual(read(0) == read(1), part != "inventory")
+
+    def fresh(self):
+        return Path(tempfile.mkdtemp(dir=self.root))
+
     def pack(self, rows):
         manifest = dict(kind="desktop", version=1, book=2, files=rows)
         for part in ("book", "inventory", "parts", "plan", "values"):
             raw = json.dumps(manifest).encode() if part == "inventory" else b""
             (self.source / (part + ".xz")).write_bytes(lzma.compress(raw, preset=0))
-        work = Path(tempfile.mkdtemp(dir=self.root))
-        return work
+        return self.fresh()
 
     def test_pin_covers_path_mode_size_and_content(self):
         rows = [["one", 4, "0" * 64, False]]

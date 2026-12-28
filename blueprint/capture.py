@@ -21,6 +21,24 @@ FIXED = set(b"as assert break catch class const continue data def do else enum e
 MAX_LINE = 512
 MIN_LINE = 12
 
+TARGET = "WindowsRules.kt"
+SIGNATURES = (b"        fun value(x: List<Int>): Int",
+              b"        fun fits(x: List<Int>, goal: Long): Boolean")
+HOLES = (b"@term-value@\n", b"@term-fits@\n")
+
+
+def remove_bodies(source):
+    """Keep declarations. Erase before counting forms, building templates or deduplicating."""
+    for head, after, hole in zip(SIGNATURES, (*SIGNATURES[1:], b"        fun format(names:"), HOLES):
+        if source.count(head) != 1 or source.count(after) != 1 or hole in source:
+            raise ValueError("Изменился контракт Term")
+        begin = source.index(head) + len(head)
+        end = source.index(b"\n" + after, begin)
+        if not source[begin:end].strip():
+            raise ValueError("Нет тела функции")
+        source = source[:begin] + hole + source[end:]
+    return source
+
 
 def shape(line):
     if not MIN_LINE <= len(line) <= MAX_LINE or line.lstrip().startswith((b"*", b"//", b"#", b"/*")):
@@ -86,7 +104,7 @@ def scan(files, excluded):
     return {k for k in varies if counts[k] >= 3}, {k for k, n in literal.items() if n >= 2}
 
 
-def capture(source, dest, kind, measure=False, library=None):
+def capture(source, dest, kind, measure=False, library=None, functions=False):
     if dest.exists() or dest.is_symlink() or dest.resolve().is_relative_to(source.resolve()):
         raise FileExistsError("Нужен новый каталог за пределами исходников")
     files, inventory = {}, []
@@ -122,6 +140,15 @@ def capture(source, dest, kind, measure=False, library=None):
                 stats["reference_bytes"] += size
                 del files[name]
         stats["reference_files"] = len(references)
+    if measure:
+        # Control only. Include the two original bodies for an equal, complete target.
+        control = list(files.values())
+    if functions:
+        if kind != "desktop" or TARGET not in files:
+            raise ValueError("Нужно настольное дерево с WindowsRules.kt")
+        original_size = len(files[TARGET])
+        files[TARGET] = remove_bodies(files[TARGET])
+        stats["function_bytes"] = original_size - len(files[TARGET]) + sum(map(len, HOLES))
     spec = recipe()
     seed_data = [skeleton(files[seeds[0]], spec), files[seeds[1]], files[seeds[2]]]
     shapes, common = scan(files, set(seeds))
@@ -170,6 +197,14 @@ def capture(source, dest, kind, measure=False, library=None):
             stats["duplicate_bytes"] += len(data)
         elif Path(name).suffix in (".kt", ".py", ".java", ".cpp", ".h", ".kts"):
             for line in data.splitlines(keepends=True):
+                if functions and name == TARGET and line.endswith(HOLES):
+                    i = next(i for i, marker in enumerate(HOLES) if line.endswith(marker))
+                    if line != SIGNATURES[i] + HOLES[i]:
+                        raise ValueError("Изменилась строка объявления")
+                    raw.extend(SIGNATURES[i])
+                    flush()
+                    plan.extend((6, i))
+                    continue
                 if name == promise:
                     match = re.fullmatch(rb"    const val ([A-Z_]+) = (\d+)\n", line)
                     if match and match[1] in limits:
@@ -201,18 +236,20 @@ def capture(source, dest, kind, measure=False, library=None):
     stats["templates"] = len(index)
     stats["parametric_templates"] = sum(bool(k[1]) for k in index)
     stats["source_bytes"] = sum(row[1] for row in inventory)
-    categories = ("seed_source", "parameter", "exact", "duplicate", "limit", "literal", "reference")
+    categories = ("seed_source", "parameter", "exact", "duplicate", "limit", "literal", "reference", "function")
     if sum(stats[k + "_bytes"] for k in categories) != stats["source_bytes"]:
         raise ValueError("Неполный учёт исходников")
     header = dict(kind=kind, version=1, book=len(index), files=inventory)
     if references:
         header.update(version=2, references=references)
+    if functions:
+        header.update(version=3)
     manifest = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode()
     buffers["inventory"] = manifest
     # Тот же список имён, сумм и прав. В контрольном архиве все тела подряд.
     if measure:
-        stats["baseline_xz"] = len(lzma.compress(manifest + b"".join(files.values()), preset=6))
-        stats["baseline_unique_xz"] = len(lzma.compress(manifest + b"".join(seen), preset=6))
+        stats["baseline_xz"] = len(lzma.compress(manifest + b"".join(control), preset=6))
+        stats["baseline_unique_xz"] = len(lzma.compress(manifest + b"".join(dict.fromkeys(control)), preset=6))
     stats["tree_sha256"] = tree_hash(kind, inventory)
     with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
         pack = Path(temp) / "data"
@@ -233,5 +270,6 @@ if __name__ == "__main__":
     parser.add_argument("dest", type=Path)
     parser.add_argument("--library", type=Path, help="Ссылаться на точные совпадения с мобильным деревом")
     parser.add_argument("--measure", action="store_true", help="Дополнительно сравнить с обычным сжатием")
+    parser.add_argument("--functions", action="store_true", help="Убрать тела Term.value и Term.fits")
     args = parser.parse_args()
-    print(json.dumps(capture(args.source, args.dest, args.kind, args.measure, args.library), indent=2))
+    print(json.dumps(capture(args.source, args.dest, args.kind, args.measure, args.library, args.functions), indent=2))
