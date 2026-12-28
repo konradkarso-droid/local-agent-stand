@@ -88,8 +88,12 @@ if __name__ == "__main__":
     group.add_argument("--shared", action="store_true", help="Проверить общие зависимости")
     group.add_argument("--feedback", action="store_true", help="Проверить программу с обратной связью")
     group.add_argument("--repair", action="store_true", help="Проверить повторный расчёт после цикла")
+    group.add_argument("--transfer", action="store_true", help="Проверить программы после переноса пробы")
     args = parser.parse_args()
-    if args.repair:
+    if args.transfer:
+        import transfer_examples
+        verify(args.folder.resolve(), args.compiler, transfer_examples, transfer_examples.rows, report=True)
+    elif args.repair:
         import repair_examples
         verify(args.folder.resolve(), args.compiler, repair_examples, repair_examples.rows, report=True)
     elif args.feedback:

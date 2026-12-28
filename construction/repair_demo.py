@@ -44,23 +44,27 @@ def build(ws, index):
     data["snapshot"] = plan.patch
     data["repair"] = dict(initial=base, expected=goal, alternatives=alternatives,
                           bound=cycle_repair.convergence_bound(len(base), arcs, plan.patch))
-    # Последнее вето по заданию, включая контрольные входы с другим поведением.
-    n, target = examples.TASKS[index]
-    for x in examples.rows(n, index+1):
-        values = tuple(node.value(ws[3].forge, x) for node in result["root"].roots)
-        if finish(values, arcs, plan.patch) != target(*x):
-            raise ValueError("Контроль отклонил правку")
+    validate(ws, result, data, examples, index)
     return data
 
 
-def demo(forge, out):
+def validate(ws, result, data, suite, index):
+    # Последнее вето по заданию, включая контрольные входы с другим поведением.
+    n, target = suite.TASKS[index]
+    for x in suite.rows(n, index+1):
+        values = tuple(node.value(ws[3].forge, x) for node in result["root"].roots)
+        if finish(values, data["feedback"], data["snapshot"]) != target(*x):
+            raise ValueError("Контроль отклонил правку")
+
+
+def demo(forge, out, *, builder=build, count=len(examples.DEMO)):
     if out.exists() or out.is_symlink():
         raise FileExistsError(out)
     ws = nested_study.workshop_set(forge)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         folder = Path(tmp) / "programs"
-        for index in range(len(examples.DEMO)):
-            data = build(ws, index)
+        for index in range(count):
+            data = builder(ws, index)
             for name, source in composition_demo.emit(forge, data).items():
                 path = folder / f"{index+1:02d}" / name
                 path.parent.mkdir(parents=True, exist_ok=True)
