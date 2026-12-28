@@ -47,7 +47,7 @@ def compile_kotlin(root, compiler, work, tasks=examples.TASKS):
     return ["java", "-Xmx128m", "-cp", os.pathsep.join(map(str, (jar, home / "lib/kotlin-stdlib.jar")))]
 
 
-def verify(root, compiler, suite=examples, rows=None):
+def verify(root, compiler, suite=examples, rows=None, *, report=False):
     with tempfile.TemporaryDirectory() as tmp:
         kotlin = compile_kotlin(root, compiler, Path(tmp), suite.TASKS) if compiler else None
         total = 0
@@ -64,11 +64,12 @@ def verify(root, compiler, suite=examples, rows=None):
             expected = [target(*x) for x in lines]
             for command, launcher in runners:
                 answer = subprocess.check_output(command, cwd=folder, input=data, text=True, timeout=30)
-                if list(map(int, answer.splitlines())) != expected:
+                parsed = answer.splitlines() if report else list(map(int, answer.splitlines()))
+                if parsed != expected:
                     raise RuntimeError(f"Расхождение на задаче {i}")
                 args = ((11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53) * 6)[:n]
                 value = subprocess.check_output([*launcher, *map(str, args)], cwd=folder, timeout=30)
-                if int(value) != target(*args):
+                if (value.decode().strip() if report else int(value)) != target(*args):
                     raise RuntimeError(f"Ошибка запуска задачи {i}")
             total += len(lines)
         print("Python", total, "Kotlin", total if compiler else "пропущен", "задач", len(suite.TASKS))
@@ -85,8 +86,12 @@ if __name__ == "__main__":
     group.add_argument("--linked", action="store_true", help="Проверить общее условие")
     group.add_argument("--hierarchy", action="store_true", help="Проверить дерево модулей")
     group.add_argument("--shared", action="store_true", help="Проверить общие зависимости")
+    group.add_argument("--feedback", action="store_true", help="Проверить программу с обратной связью")
     args = parser.parse_args()
-    if args.shared:
+    if args.feedback:
+        import feedback_examples
+        verify(args.folder.resolve(), args.compiler, feedback_examples, feedback_examples.rows, report=True)
+    elif args.shared:
         import shared_examples
         verify(args.folder.resolve(), args.compiler, shared_examples, shared_examples.rows)
     elif args.hierarchy:

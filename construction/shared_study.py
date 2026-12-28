@@ -11,7 +11,7 @@ import shared_examples as tests
 from construction import composition, composition_study, hierarchy, nested, nested_study, study
 
 
-def attempt(ws, spec, mode="active", *, budget=4096, exclusive=False):
+def attempt(ws, spec, mode="active", *, budget=4096, exclusive=False, retain_probes=False):
     n, fn = tests.target(spec, exclusive=exclusive)
     asked, checks = [], []
 
@@ -29,7 +29,7 @@ def attempt(ws, spec, mode="active", *, budget=4096, exclusive=False):
         return [(x, fn(*x)) for x in checks]
 
     result = hierarchy.solve(ws, n, ask, verify, budget=budget,
-                             alternate=mode != "ordinary",
+                             alternate=mode != "ordinary", retain_probes=retain_probes,
                              network="active" if mode == "ordinary" else mode)
     if asked != result["questions"] or len(set(asked)) != len(asked):
         raise ValueError("Повтор или пропуск запроса")

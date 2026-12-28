@@ -58,7 +58,9 @@ def render(data, python):
     """Формируем граф без промежуточного исполнения произвольного текста."""
     def function(name, params, body):
         args = ", ".join(f"{p}: {'int' if python else 'Int'}" for p in params)
-        header = f"def {name}({args}) -> int:" if python else f"fun {name}({args}): Int {{"
+        report = name == "calculate" and "feedback" in data
+        header = (f"def {name}({args}) -> {'str' if report else 'int'}:" if python
+                  else f"fun {name}({args}): {'String' if report else 'Int'} {{")
         return "\n".join([header, *("    " + line for line in body)]) + ("\n" if python else "\n}\n")
 
     def guard(test, value):
@@ -108,7 +110,19 @@ def render(data, python):
         body = []
         for name, step in data["steps"].items():
             body.append(assign(name, f"{step['function']}({', '.join(step['args'])})"))
-        body.append("return " + " + ".join(data["totals"] + data["adjustments"]))
+        if "feedback" in data:
+            template = "feedback_runtime.py" if python else "Feedback.kt"
+            helpers.insert(0, Path(__file__).with_name(template).read_text(encoding="utf-8"))
+            values = ", ".join(data["totals"])
+            packed = ",\n        ".join(("" if python else "Arc") + "(" + ", ".join(map(str, arc)) + ")"
+                                        for arc in data["feedback"])
+            if python:
+                imports.append("finish")
+                body.append(f"return finish([{values}], [\n        {packed}\n    ])")
+            else:
+                body.append(f"return Feedback(listOf({values}), listOf(\n        {packed}\n    )).finish()")
+        else:
+            body.append("return " + " + ".join(data["totals"] + data["adjustments"]))
         main = function("calculate", data["inputs"], body)
     if "modules" in data:
         imports.clear()
