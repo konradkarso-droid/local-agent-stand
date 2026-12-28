@@ -14,8 +14,13 @@ def graph(result):
     if (result["status"] != "candidate" or result["mode"] == "ordered"
             or len(result["alternatives"]) != 1):
         raise ValueError("Для выпуска нужны проверенные однозначные границы")
-    calls = result["calls"]
-    inputs = list("abcdefghijkl"[:sum(len(c.slots) for c in calls)])
+    data = leaf_graph(result["calls"], list("abcdefghijkl"[:sum(len(c.slots) for c in result["calls"])]))
+    link = result.get("link")
+    data["joint"] = None if link is None else dict(first=link.first, second=link.second, amount=link.amount)
+    return data
+
+
+def leaf_graph(calls, inputs):
     if sorted(i for c in calls for i in c.slots) != list(range(len(inputs))):
         raise ValueError("Неполное разбиение")
     templates, functions, steps, rules = [], {}, [], {}
@@ -46,9 +51,7 @@ def graph(result):
         name, slots = match
         steps.append(dict(function=name, args=[inputs[i] for i in slots]))
     helpers = {v: dict(outer=k, inner=m, low=a, high=b) for (k, m, a, b), v in rules.items()}
-    link = result.get("link")
-    joint = None if link is None else dict(first=link.first, second=link.second, amount=link.amount)
-    return dict(inputs=inputs, sum=steps, functions=functions, helpers=helpers, joint=joint)
+    return dict(inputs=inputs, sum=steps, functions=functions, helpers=helpers)
 
 
 def render(data, python):
@@ -91,6 +94,24 @@ def render(data, python):
         else:
             imports.append(name)
             helpers.append(code)
+    if "modules" in data:
+        imports.clear()
+        both = "and" if python else "&&"
+        for name, info in data["modules"].items():
+            body = []
+            for side in ("left", "right"):
+                step = info[side]
+                body.append(assign(side, f"{step['function']}({', '.join(step['args'])})"))
+            rule = info["rule"]
+            test = f"left >= {rule['first']} {both} right >= {rule['second']}"
+            body.extend([assign("total", "left + right"),
+                         guard(test, f"total + ({rule['amount']})"), "return total"])
+            code = function(name, info["inputs"], body)
+            if name == "calculate":
+                main = code
+                imports.extend(dict.fromkeys(info[s]["function"] for s in ("left", "right")))
+            else:
+                helpers.append(code)
     if main is None:
         body, names = [], []
         for i, step in enumerate(data["sum"], 1):
@@ -112,7 +133,10 @@ def render(data, python):
 
 
 def programs(forge, result):
-    data = graph(result)
+    return emit(forge, graph(result))
+
+
+def emit(forge, data):
     files = forge.launchers(len(data["inputs"]))
     if len(data["inputs"]) > 4:
         files = {path: text.replace("целых числа от", "целых чисел от") for path, text in files.items()}

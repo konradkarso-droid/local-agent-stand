@@ -180,6 +180,26 @@ def dispute(solutions, forge, history, read, costs):
     return solutions
 
 
+def learn(workshops, n, slots, read, costs):
+    work = workshops[len(slots)]
+
+    def isolated(args):
+        row = [0] * n
+        for i, v in zip(slots, args, strict=True):
+            row[i] = v
+        return read(tuple(row), "local")
+
+    def check(plan, used):
+        return [(x, isolated(x)) for x in nested.control_rows(len(slots), plan, used)]
+
+    # У остальных функций нулевой вход всегда даёт ноль. Локальные
+    # проверки входят в общий бюджет поиска, поскольку влияют на границы.
+    first = work.pair.inputs[0]
+    result = nested.solve(work, (first, isolated(first)), isolated, check, budget=20)
+    costs["fits"] += 1
+    costs.update(result["costs"])
+    return result
+
 def solve(workshops, n, ask, control, *, mode=None, budget=160, relation=None, hints=0,
           challenge=True):
     """По умолчанию доступны только число входов и итог. Подсказки учитываются отдельно."""
@@ -217,26 +237,6 @@ def solve(workshops, n, ask, control, *, mode=None, budget=160, relation=None, h
             costs[phase] += 1
         return history[row]
 
-    def learn(slots):
-        work = workshops[len(slots)]
-
-        def isolated(args):
-            row = [0] * n
-            for i, v in zip(slots, args, strict=True):
-                row[i] = v
-            return read(tuple(row), "local")
-
-        def check(plan, used):
-            return [(x, isolated(x)) for x in nested.control_rows(len(slots), plan, used)]
-
-        # У остальных функций нулевой вход всегда даёт ноль. Локальные
-        # проверки входят в общий бюджет поиска, поскольку влияют на границы.
-        first = work.pair.inputs[0]
-        result = nested.solve(work, (first, isolated(first)), isolated, check, budget=20)
-        costs["fits"] += 1
-        costs.update(result["costs"])
-        return result
-
     try:
         candidates = split(n, read, mode, costs, relation, hints)
         costs["remaining"] = len(candidates)
@@ -245,7 +245,7 @@ def solve(workshops, n, ask, control, *, mode=None, budget=160, relation=None, h
             calls = []
             for slots in groups:
                 if slots not in local:
-                    local[slots] = learn(slots)
+                    local[slots] = learn(workshops, n, slots, read, costs)
                 part = local[slots]
                 if part["status"] != "candidate":
                     if part["status"] not in ("conflict", "veto"):
