@@ -100,7 +100,7 @@ def unpack(data, work, expected=None):
                     raise ValueError("Слишком большой раздел")
                 target.write(chunk)
     manifest = json.loads((work / "inventory").read_bytes())
-    if manifest["version"] not in (1, 2) or manifest["kind"] not in ROOTS:
+    if manifest["version"] not in (1, 2, 3) or manifest["kind"] not in ROOTS:
         raise ValueError("Неизвестный формат")
     files = manifest["files"]
     if not 1 <= len(files) <= 5000 or not 1 <= manifest["book"] <= 100000:
@@ -111,8 +111,8 @@ def unpack(data, work, expected=None):
     refs = manifest.get("references", [])
     if (not isinstance(refs, list) or len(refs) > len(files) or
             any(type(i) is not int or not 0 <= i < len(files) for i in refs) or
-            refs != sorted(set(refs)) or bool(refs) != (manifest["version"] == 2) or
-            (refs and kind != "desktop")):
+            refs != sorted(set(refs)) or (manifest["version"] == 1 and refs) or
+            (manifest["version"] == 2 and not refs) or (manifest["version"] >= 2 and kind != "desktop")):
         raise ValueError("Неверные ссылки на модули")
     seen, total = set(), 0
     for name, size, sha, executable in files:
@@ -187,15 +187,32 @@ def assemble(work, result, manifest, compiler, env, library=None):
     home = work / "kotlinc"
     java = [Path(env["JAVA_HOME"]) / "bin" / ("java.exe" if os.name == "nt" else "java"),
             "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp"]
+    functions = manifest["version"] == 3
+    extra = [HERE / "Synthesize.kt"] if functions else []
     subprocess.run([*java, home / "lib/*", "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
                     "-kotlin-home", home, "-nowarn", "Reader.kt", "TextFold.kt", "ForgeCore.kt",
-                    HERE / "Rebuild.kt", "-d", "forge.jar"], cwd=work, env=env, check=True, timeout=180)
+                    HERE / "Rebuild.kt", *extra, "-d", "forge.jar"], cwd=work, env=env, check=True, timeout=180)
+    cp = os.pathsep.join((str(work / "forge.jar"), str(home / "lib/kotlin-stdlib.jar")))
+    if functions:
+        # Отдельный процесс получает только таблицу наблюдений. Ни контрольные
+        # суммы, ни исходные файлы в подборе не участвуют.
+        generated = work / "generated"
+        generated.mkdir()
+        subprocess.run([*java, cp, "com.uroboros.will.forge.SynthesizeKt"],
+                       input=(HERE / "term.txt").read_bytes(), cwd=generated,
+                       env=env, check=True, timeout=30)
     with (work / "sizes").open("w", encoding="ascii") as out:
         for _, size, _, _ in local:
             print(size, file=out)
-    cp = os.pathsep.join(("forge.jar", str(home / "lib/kotlin-stdlib.jar")))
+    target_index = []
+    if functions:
+        indices = [str(i) for i, row in enumerate(local) if row[0] == "WindowsRules.kt"]
+        if len(indices) != 1:
+            raise ValueError("Нет модуля для восстановления функций")
+        target_index = indices
     subprocess.run([*java, cp, "com.uroboros.will.forge.RebuildKt", str(offset),
-                    str(manifest["book"]), HERE / "limits.lem"], cwd=work, env=env, check=True, timeout=180)
+                    str(manifest["book"]), HERE / "limits.lem", *target_index],
+                   cwd=work, env=env, check=True, timeout=180)
     for i, (name, size, sha, executable) in enumerate(local):
         src = work / "bodies" / str(i)
         if src.stat().st_size != size or digest(src) != sha:
