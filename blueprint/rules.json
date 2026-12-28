@@ -1,0 +1,18 @@
+{
+  "selection": {
+    "type": "Decision",
+    "predicates": ["incomplete", "left.isEmpty()", "left.size == 1"],
+    "cases": [["010", "EXHAUSTED"], ["001", "UNIQUE"], ["000", "AMBIGUOUS"],
+              ["110", "BUDGET"], ["101", "BUDGET"], ["100", "BUDGET"]]
+  },
+  "effect": {
+    "type": "Effect",
+    "predicates": ["a.failed && b.failed", "a.failed", "b.failed"],
+    "cases": [["000", "BOTH_PASS"], ["001", "APPEARED"], ["010", "CLEARED"], ["111", "BOTH_FAIL"]]
+  },
+  "constants": {
+    "DAYS": ["обещание-срок", 14, 15],
+    "ASKED_CHARS": ["обещание-контекст", 160, 161],
+    "INFINITIVE_GAP": ["обещание-интервал", 2, 3]
+  }
+}

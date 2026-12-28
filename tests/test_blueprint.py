@@ -1,0 +1,170 @@
+"""Самодостаточные проверки формата, без сети, компилятора и снимка проекта."""
+import hashlib
+import json
+import lzma
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "blueprint"), *sys.path]):
+    import capture
+    import rebuild
+
+
+def example_core(spec):
+    return ("            return " + rebuild.decide("effect", spec["effect"]) +
+            "\n        }\n    }\n\n    enum class Decision\n" +
+            "            val decision = " + rebuild.decide("selection", spec["selection"]) +
+            "\n            return Selection(decision,").encode()
+
+
+class Patterns(unittest.TestCase):
+    def test_links_types_and_spelling(self):
+        def form(line):
+            return capture.shape(line)[0]
+        key = form(b"val speed = speed + 10\n")
+        self.assertEqual(key, form(b"val area = area + 77\n"))
+        self.assertNotEqual(key, form(b"val area = side + 77\n"))
+        self.assertNotEqual(key, form(b"val area = area + size\n"))
+        self.assertNotEqual(key, form(b"var area = area + 77\n"))
+        self.assertIsNone(capture.shape(b"// val area = area + 77\n"))
+
+    def test_identical_files_do_not_multiply_support(self):
+        a = b"    val first = 22\n"
+        b = b"    val second = 30\n"
+        samples = {"a.kt": a, "b.kt": b, "a_copy.kt": a}
+        self.assertEqual(capture.scan(samples, set()), (set(), set()))
+        samples["third.kt"] = a + b
+        self.assertEqual(capture.scan(samples, set()), ({capture.shape(a)[0]}, {a, b}))
+
+    def test_decisions_from_cases(self):
+        spec = rebuild.recipe()
+        for name in ("effect", "selection"):
+            rule = spec[name]
+            expected = rebuild.decide(name, rule)
+            rule["cases"].reverse()
+            self.assertEqual(expected, rebuild.decide(name, rule))
+            rule["cases"].pop()
+            with self.assertRaises(ValueError):
+                rebuild.decide(name, rule)
+        changed = rebuild.recipe()["selection"]
+        changed["cases"][-1][1] = "UNIQUE"
+        with self.assertRaises(ValueError):
+            rebuild.decide("selection", changed)
+
+    def test_rule_mismatch_is_not_silently_stored(self):
+        spec = rebuild.recipe()
+        data = example_core(spec)
+        seed = capture.skeleton(data, spec)
+        self.assertIn(b"@selection@", seed)
+        self.assertIn(b"@effect@", seed)
+        self.assertNotIn(b"when {", seed)
+        with self.assertRaises(ValueError):
+            capture.skeleton(data.replace(b"BUDGET", b"UNIQUE"), spec)
+
+
+class Format(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.source = self.root / "source"
+        self.source.mkdir()
+
+    def test_capture_exclusions(self):
+        for name in ["test.keystore", "notes.db", "model.gguf", ".env", "private.pem"]:
+            with self.subTest(name=name):
+                (self.source / name).touch()
+                with self.assertRaises(ValueError):
+                    capture.capture(self.source, self.root / "output", "desktop")
+                (self.source / name).unlink()
+        with self.assertRaises(FileExistsError):
+            capture.capture(self.source, self.source / "own", "desktop")
+
+    def test_paths(self):
+        for path in ["../run", "a/../b", "/a", "C:/bad", "one\\two", "a/nUL.txt",
+                     "a/b.", "a/.. ", ".git/config", "x//file", ".stand/file"]:
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                rebuild.safe_path(path)
+        rebuild.safe_path("inputs/пример файла.kt")
+
+    def test_no_overwrite(self):
+        with self.assertRaises(FileExistsError):
+            rebuild.restore(self.root / "absent", self.root, self.source)
+
+    def test_self_contained_and_library_versions_have_one_target(self):
+        prefix = rebuild.ROOTS["desktop"]
+        spec = rebuild.recipe()
+        core = example_core(spec)
+        texts = dict(zip(rebuild.SEEDS, [core, b"fold", b"class Reader {\n}\nobject LemmaHolder {"]))
+        texts["memory/desk/Promises.kt"] = "".join(
+            f"    const val {name} = {yes}\n" for name, (_, yes, _) in spec["constants"].items()
+        ).encode()
+        texts["Extra.kt"] = b"    val example = 23\n"
+        texts["Other.kt"] = texts["Extra.kt"] * 2
+        book = self.root / "phone"
+        for name, body in texts.items():
+            path = self.source / prefix / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body)
+            external = book / rebuild.BASE / name
+            external.parent.mkdir(parents=True, exist_ok=True)
+            external.write_bytes(body if name != "Other.kt" else b"different")
+        standalone = capture.capture(self.source, self.root / "full", "desktop")
+        partial = capture.capture(self.source, self.root / "partial", "desktop", library=book)
+        self.assertEqual(standalone["tree_sha256"], partial["tree_sha256"])
+        self.assertEqual(partial["reference_files"], 1)
+        self.assertEqual(partial["reference_bytes"], len(texts["Extra.kt"]))
+        for name in ("full", "partial"):
+            work = self.root / (name + "-check")
+            work.mkdir()
+            manifest = rebuild.unpack(self.root / name, work, standalone["tree_sha256"])
+            rebuild.seed(work, manifest)
+            self.assertEqual((work / "ForgeCore.kt").read_bytes(), core)
+
+    def pack(self, rows):
+        manifest = dict(kind="desktop", version=1, book=2, files=rows)
+        for part in ("book", "inventory", "parts", "plan", "values"):
+            raw = json.dumps(manifest).encode() if part == "inventory" else b""
+            (self.source / (part + ".xz")).write_bytes(lzma.compress(raw, preset=0))
+        work = Path(tempfile.mkdtemp(dir=self.root))
+        return work
+
+    def test_pin_covers_path_mode_size_and_content(self):
+        rows = [["one", 4, "0" * 64, False]]
+        pin = rebuild.tree_hash("desktop", rows)
+        self.assertEqual(rebuild.unpack(self.source, self.pack(rows), pin)["files"], rows)
+        for i, other in enumerate(["two", 5, "1" * 64, True]):
+            row = rows[0].copy()
+            row[i] = other
+            with self.assertRaisesRegex(ValueError, "дерево"):
+                rebuild.unpack(self.source, self.pack([row]), pin)
+
+    def test_alias_collision_even_with_new_pin(self):
+        rows = [[name, 4, "0" * 64, False] for name in ("Test.kt", "test.kt")]
+        with self.assertRaisesRegex(ValueError, "список"):
+            rebuild.unpack(self.source, self.pack(rows), rebuild.tree_hash("desktop", rows))
+
+    def test_external_module_is_pinned_before_compile(self):
+        body = b"pass"
+        row = ["inputs/core/unit.kt", len(body), hashlib.sha256(body).hexdigest(), False]
+        manifest = dict(kind="desktop", version=2, book=2, files=[row], references=[0])
+        target = self.root / "out"
+        compiler = self.root / "missing.zip"
+        with self.assertRaisesRegex(ValueError, "library"):
+            rebuild.assemble(self.root, target, manifest, compiler, {})
+        (self.source / "unit.kt").write_bytes(b"fail")
+        with self.assertRaisesRegex(ValueError, "другой редакции"):
+            rebuild.assemble(self.root, target, manifest, compiler, {}, self.source)
+
+    def test_references_are_unique_and_bounded(self):
+        rows = [["inputs/core/Test.kt", 4, "0" * 64, False]]
+        pin = rebuild.tree_hash("desktop", rows)
+        for indices in [[True], [1], [-1], [0, 0], []]:
+            work = self.pack(rows)
+            raw = dict(kind="desktop", version=2, book=2, files=rows, references=indices)
+            (self.source / "inventory.xz").write_bytes(lzma.compress(json.dumps(raw).encode(), preset=0))
+            with self.subTest(indices=indices), self.assertRaisesRegex(ValueError, "ссылки"):
+                rebuild.unpack(self.source, work, pin)
