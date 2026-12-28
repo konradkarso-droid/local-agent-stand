@@ -114,11 +114,18 @@ def render(data, python):
             template = "feedback_runtime.py" if python else "Feedback.kt"
             helpers.insert(0, Path(__file__).with_name(template).read_text(encoding="utf-8"))
             values = ", ".join(data["totals"])
+            snapshot = data.get("snapshot", [])
+            if any(type(i) is not int or not 0 <= i < len(data["feedback"]) for i in snapshot):
+                raise ValueError("Неверный номер правила")
             packed = ",\n        ".join(("" if python else "Arc") + "(" + ", ".join(map(str, arc)) + ")"
                                         for arc in data["feedback"])
             if python:
                 imports.append("finish")
-                body.append(f"return finish([{values}], [\n        {packed}\n    ])")
+                extra = f", snapshot={snapshot}" if snapshot else ""
+                body.append(f"return finish([{values}], [\n        {packed}\n    ]{extra})")
+            elif snapshot:
+                args = f"listOf({values}), listOf(\n        {packed}\n    )"
+                body.append(f"return retryCycle({args}, setOf({', '.join(map(str, snapshot))}))")
             else:
                 body.append(f"return Feedback(listOf({values}), listOf(\n        {packed}\n    )).finish()")
         else:

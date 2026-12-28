@@ -87,8 +87,12 @@ if __name__ == "__main__":
     group.add_argument("--hierarchy", action="store_true", help="Проверить дерево модулей")
     group.add_argument("--shared", action="store_true", help="Проверить общие зависимости")
     group.add_argument("--feedback", action="store_true", help="Проверить программу с обратной связью")
+    group.add_argument("--repair", action="store_true", help="Проверить повторный расчёт после цикла")
     args = parser.parse_args()
-    if args.feedback:
+    if args.repair:
+        import repair_examples
+        verify(args.folder.resolve(), args.compiler, repair_examples, repair_examples.rows, report=True)
+    elif args.feedback:
         import feedback_examples
         verify(args.folder.resolve(), args.compiler, feedback_examples, feedback_examples.rows, report=True)
     elif args.shared:

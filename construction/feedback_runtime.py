@@ -42,12 +42,16 @@ def schedule(size, arcs, selective, indexed):
     return watchers, thresholds
 
 
-def run(base, arcs, limit=LIMIT, *, selective=True, indexed=True, reuse=True):
+def run(base, arcs, limit=LIMIT, *, selective=True, indexed=True, reuse=True, snapshot=()):
     """Каждый раунд читает предыдущую доску. Базовые значения неизменны.
     Поправка заменяет прежнюю поправку этого же правила."""
     if type(limit) is not int or not 0 <= limit <= LIMIT:
         raise ValueError("Нужно от 0 до 32 раундов")
-    current = tuple(base)
+    snapshot = tuple(snapshot)
+    if any(type(e) is not int or not 0 <= e < len(arcs) for e in snapshot):
+        raise ValueError("Неверный номер правила")
+    snapshot = frozenset(snapshot)
+    initial = current = tuple(base)
     seen, states = {current: 0}, [current]
     prepare = schedule if reuse else schedule.__wrapped__
     watchers, thresholds = prepare(len(current), tuple(arcs), selective, indexed)
@@ -58,7 +62,8 @@ def run(base, arcs, limit=LIMIT, *, selective=True, indexed=True, reuse=True):
         next_values = list(current)
         for e in dirty:
             i, j, k, m, d, t = arcs[e]
-            new = d if current[i] >= k and current[j] >= m else 0
+            source = initial if e in snapshot else current
+            new = d if source[i] >= k and source[j] >= m else 0
             next_values[t] += new - previous[e]
             previous[e] = new
             evaluations += 1
@@ -86,11 +91,23 @@ def run(base, arcs, limit=LIMIT, *, selective=True, indexed=True, reuse=True):
                         visits += 1
                         if (a >= threshold) != (b >= threshold):
                             dirty.add(e)
+            dirty.difference_update(snapshot)
         current = after
     return Run("limit", tuple(states), 0, evaluations, visits, lookups)
 
 
-def finish(base, arcs):
-    result = run(base, arcs)
+def retry(base, arcs, snapshot):
+    """Ровно одна попытка от исходной доски после доказанного цикла."""
+    first = run(base, arcs)
+    second = None
+    if first.status == "cycle" and snapshot:
+        second = run(base, arcs, snapshot=snapshot)
+    return first, second
+
+
+def finish(base, arcs, snapshot=()):
+    result, second = retry(base, arcs, snapshot)
+    if second is not None and second.status == "stable":
+        return f"candidate {result.steps} {result.period} {second.steps} {second.answer}"
     value = result.answer if result.answer is not None else "-"
     return f"{result.status} {result.steps} {result.period} {value}"

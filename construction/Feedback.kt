@@ -1,7 +1,8 @@
 /** Состояние ограниченного расчёта. Все правила читают снимок до шага. */
 data class Arc(val i: Int, val j: Int, val k: Int, val m: Int, val delta: Int, val target: Int)
 
-class Feedback(base: List<Int>, private val rules: List<Arc>, private val limit: Int = 32) {
+class Feedback(base: List<Int>, private val rules: List<Arc>, private val limit: Int = 32,
+               snapshot: Set<Int> = emptySet()) {
     var current = base.toList()
         private set
     var steps = 0
@@ -18,8 +19,11 @@ class Feedback(base: List<Int>, private val rules: List<Arc>, private val limit:
 
     init {
         require(limit in 0..32)
+        require(snapshot.all { it in rules.indices })
         rules.forEachIndexed { index, r ->
             require(r.i in 0 until r.j && r.j < base.size && (r.target == r.i || r.target == r.j))
+            // Первое чтение обязательно. Для исходного снимка оно же последнее.
+            if (index in snapshot) return@forEachIndexed
             watchers[r.i].getOrPut(r.k) { mutableListOf() }.add(index)
             watchers[r.j].getOrPut(r.m) { mutableListOf() }.add(index)
         }
@@ -65,4 +69,16 @@ class Feedback(base: List<Int>, private val rules: List<Arc>, private val limit:
         while (status == "running") step()
         return report()
     }
+}
+
+/** У первой попытки остаётся собственная история и полный лимит.
+ * Число после исправления отмечаем как предложение для проверки. */
+fun retryCycle(base: List<Int>, rules: List<Arc>, snapshot: Set<Int>): String {
+    val first = Feedback(base, rules)
+    val report = first.finish()
+    if (first.status != "cycle" || snapshot.isEmpty()) return report
+    val next = Feedback(base, rules, snapshot = snapshot)
+    next.finish()
+    if (next.status != "stable") return report
+    return "candidate ${first.steps} ${first.period} ${next.steps} ${next.current.sum()}"
 }
