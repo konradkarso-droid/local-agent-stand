@@ -123,12 +123,12 @@ class Pair:
         raise ValueError("Пара больше не разделяет каталог")
 
 
-def prepare_pair(forge, size, trees, *, positive_examples=False):
+def prepare_pair(forge, size, trees, *, positive_examples=False, magnitudes=range(2, 20)):
     """Поиск без примеров владельца. Свидетельство относится к данному каталогу."""
     rng = Random(67)
     probes = []
     for _ in range(16):
-        sample = rng.sample(range(2, 20), size)
+        sample = rng.sample(magnitudes, size)
         probes.append(tuple(v if positive_examples or i % 2 else -v for i, v in enumerate(sample)))
     columns = {x: tuple(forge.value(t, x) for t in trees) for x in probes}
 

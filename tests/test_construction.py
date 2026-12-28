@@ -4,7 +4,7 @@ import operator
 import unittest
 from unittest.mock import Mock, patch
 
-from construction import engine
+from construction import branches, branch_study, engine
 
 
 class Mini:
@@ -144,3 +144,108 @@ class Construction(unittest.TestCase):
                     w.build([((0, 0, 0), 0)], sum, lambda: bad)
             with patch.object(Mini, "fits", return_value=False), self.assertRaises(ValueError):
                 w.build([((0, 0, 0), 0)], sum, held)
+
+
+class BranchConstruction(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.workshop = branches.Workshop(Mini, 3)
+
+    def attempt(self, answer, **options):
+        x = (11, 13, 17)
+        history, held = [], []
+
+        def ask(row):
+            self.assertFalse(held)
+            self.assertNotIn(row, history)
+            history.append(row)
+            return answer(row)
+
+        def control(guess, used):
+            self.assertFalse(held)
+            held.extend(branch_study.checks(3, guess, used))
+            return [(row, answer(row)) for row in held]
+
+        with patch.object(branches, "emit", return_value={"example": "ok"}) as emit:
+            result = self.workshop.build((x, answer(x)), ask, control, policy="queue", **options)
+        self.assertEqual(result["questions"], history)
+        self.assertLessEqual(len(history), options.get("budget", 12))
+        self.assertEqual(len(held), 3 if result["status"] in ("candidate", "veto") else 0)
+        self.assertEqual(emit.called, bool(result.get("guard")))
+        return result
+
+    def test_numeric_mentions_never_define_scope(self):
+        self.assertEqual(branches.mentions("позиции 7, 42, +7, −5 и 101. Цена 3.14 и 3,14."), (7, 42, -5))
+        self.assertEqual(len(branches.mentions(" ".join(map(str, range(16))))), 8)
+        self.assertEqual(self.attempt(sum, hints=(42,))["status"], "gap")
+        plain = self.attempt(sum, exact_values=(0,))
+        self.assertEqual(plain["status"], "candidate")
+        self.assertIsNone(plain["guard"])
+
+    def test_delta_and_comparison_with_first_row_already_changed(self):
+        for kind, i, j, predicate in (
+                ("equal", 0, 1, lambda x: x[0] == x[1]),
+                ("order", 2, 0, lambda x: x[2] > x[0]),
+                ("threshold", 1, -22, lambda x: x[1] >= -22)):
+            answer = lambda x: sum(x) - 4 * predicate(x)
+            r = self.attempt(answer)
+            self.assertEqual(r["status"], "candidate")
+            self.assertEqual(r["change"], -4)
+            self.assertEqual(r["guard"], branches.Guard(kind, i, j))
+
+    def test_hidden_value_and_partial_archive(self):
+        def answer(x):
+            return sum(x) + 2 * (x[1] == 42)
+
+        self.assertEqual(self.attempt(answer, hints=(43,))["status"], "gap")
+        def replay(fn, rows, revision="task-2"):
+            return self.attempt(fn, archive=branches.Archive("task-2", rows), revision=revision)
+
+        self.assertEqual(replay(answer, {43: 129})["status"], "gap")
+        for revision in (None, "task-1"):
+            old = replay(answer, {42: 128}, revision)
+            self.assertEqual(old["status"], "gap")
+            self.assertEqual(old["reused"], [])
+        hit = replay(answer, {42: 128})
+        self.assertEqual(hit["reused"], [42])
+        self.assertEqual(hit["guard"], branches.Guard("value", 1, 42))
+        self.assertEqual(hit["guard"], self.attempt(answer, hints=(42,))["guard"])
+        self.assertEqual(replay(sum, {42: 200})["status"], "conflict")
+        self.assertEqual(replay(sum, {0: 1})["status"], "conflict")
+        complete = replay(sum, {k: 3 * k for k in range(-100, 101)})
+        self.assertEqual(complete["status"], "candidate")
+        self.assertIsNone(complete["guard"])
+        self.assertEqual(complete["overlap"] + len(complete["reused"]), 201)
+        # Архив с чужой поправкой не получает подтверждения на независимых входах.
+        self.assertNotEqual(replay(sum, {42: 128})["status"], "candidate")
+
+    def test_incomplete_or_inconsistent_data(self):
+        w = self.workshop
+        held = Mock(side_effect=AssertionError)
+        initial = ((0, 0, 0), 0)
+        self.assertEqual(w.build(initial, sum, held, budget=0)["status"], "limit")
+        self.assertEqual(w.build(initial, lambda _: None, held)["status"], "unanswered")
+        self.assertEqual(w.build(((0, 0, 0), 5), sum, held)["status"], "conflict")
+        for options in (dict(budget=13), dict(hints=(True,)), dict(archive={3: 1}),
+                        dict(exact_values=(101,)), dict(archive=branches.Archive("a", {3: False}), revision="a"),
+                        dict(archive=branches.Archive("a", {1000: 2}), revision="a")):
+            with self.assertRaises(ValueError):
+                w.build(initial, sum, held, **options)
+        held.assert_not_called()
+
+    def test_only_new_control_can_authorize_files(self):
+        def answer(x):
+            return sum(x) + (x[1] == 42)
+
+        def build(control):
+            return self.workshop.build(((11, 13, 17), 41), answer, control,
+                                       policy="queue", hints=(42,))
+
+        rows = [((2, k, 1), answer((2, k, 1))) for k in (41, 42, 43)]
+        with patch.object(branches, "emit", side_effect=AssertionError):
+            failed = build(lambda *_: [*rows[:2], ((2, 43, 1), 0)])
+            self.assertEqual(failed["status"], "veto")
+            for bad in ([], [rows[0]] * 3, [((11, 13, 17), 41), *rows[1:]],
+                        [((3, k, 1), 4 + k) for k in (7, 8, 9)]):
+                with self.assertRaises(ValueError):
+                    build(lambda *_: bad)
