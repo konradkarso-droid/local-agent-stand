@@ -84,8 +84,12 @@ if __name__ == "__main__":
     group.add_argument("--composition", action="store_true", help="Проверить композиции функций")
     group.add_argument("--linked", action="store_true", help="Проверить общее условие")
     group.add_argument("--hierarchy", action="store_true", help="Проверить дерево модулей")
+    group.add_argument("--shared", action="store_true", help="Проверить общие зависимости")
     args = parser.parse_args()
-    if args.hierarchy:
+    if args.shared:
+        import shared_examples
+        verify(args.folder.resolve(), args.compiler, shared_examples, shared_examples.rows)
+    elif args.hierarchy:
         import hierarchy_examples
         verify(args.folder.resolve(), args.compiler, hierarchy_examples, hierarchy_examples.rows)
     elif args.linked:

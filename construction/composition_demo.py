@@ -94,6 +94,22 @@ def render(data, python):
         else:
             imports.append(name)
             helpers.append(code)
+    if "steps" in data:
+        both = "and" if python else "&&"
+        for name, rule in data["operations"].items():
+            test = f"left >= {rule['first']} {both} right >= {rule['second']}"
+            if rule["subtotal"]:
+                body = [assign("total", "left + right"),
+                        guard(test, f"total + ({rule['amount']})"), "return total"]
+            else:
+                body = [guard(test, rule["amount"]), "return 0"]
+            helpers.append(function(name, ["left", "right"], body))
+            imports.append(name)
+        body = []
+        for name, step in data["steps"].items():
+            body.append(assign(name, f"{step['function']}({', '.join(step['args'])})"))
+        body.append("return " + " + ".join(data["totals"] + data["adjustments"]))
+        main = function("calculate", data["inputs"], body)
     if "modules" in data:
         imports.clear()
         both = "and" if python else "&&"
