@@ -1,6 +1,31 @@
 package com.uroboros.will.tasks
 
+import com.uroboros.calculator.Discount
 import java.util.concurrent.TimeUnit
+
+private val discountSyntax = Regex(
+    """скидка\s+([0-9]{1,3})\s+если\s+([\p{L}0-9_]+)\s*(?:>=|≥)\s*(-?[0-9]{1,3})\s+и\s+([\p{L}0-9_]+)\s*(?:>=|≥)\s*(-?[0-9]{1,3})""", RegexOption.IGNORE_CASE)
+
+private fun parseDiscount(text: String, names: List<String>): Discount? {
+    val match = discountSyntax.matchEntire(text.trim()) ?: return null
+    val (amount, first, lower, second, other) = match.destructured
+    fun index(name: String) = names.indexOfFirst { it.equals(name, ignoreCase = true) }
+    return try {
+        Discount(index(first), lower.toInt(), index(second), other.toInt(), amount.toInt())
+    } catch (_: IllegalArgumentException) { null }
+}
+
+/** Leave the third input constant. All four neighbours must be new to the search. */
+private fun Discount.corners(open: List<Example>): List<List<Int>> {
+    val free = 3 - first - second
+    val fixed = (0..100).first { n -> open.none { it.inputs[free] == n } }
+    return (0..3).map { bits ->
+        MutableList(3) { fixed }.also { row ->
+            row[first] = lower - 1 + bits / 2
+            row[second] = other - 1 + bits % 2
+        }.toList()
+    }
+}
 
 /** Hidden answers never go to the rule search, the worker, or the receipt. */
 internal class ControlMismatch : Exception()
@@ -23,20 +48,21 @@ internal class CalculatorOrder(
     init {
         require(labels.size in 3..4 && labels.distinct().size == labels.size)
         require(labels.all { namePattern.matches(it) })
-        require(formula in Formula.all(labels.size))
+        require(Formula.all(labels.size).any { it.root === formula.root && it.id == formula.id })
         require(examples.isNotEmpty() && controls.isNotEmpty() && rows.size <= 16)
         require(rows.all { it.inputs.size == labels.size && it.inputs.all { n -> n in -100..100 } })
         require(rows.distinctBy { it.inputs }.size == rows.size)
+        formula.discount?.let { require(this.controls.map { it.inputs } == it.corners(this.examples)) }
     }
 
     override fun wire(): String {
-        val batch = rows.joinToString(",") { it.inputs.joinToString(",", "[", "]") }
-        return """["CALC1","${formula.id}",[$batch]]"""
+        val batch = rows.joinToString(",") { formula.plan.inputs(it.inputs).joinToString(",", "[", "]") }
+        return """["CALC1","${formula.plan.rule}",[$batch]]"""
     }
 
     override fun checked(reply: String): VerifiedCalculation {
         val predictions = rows.map {
-            val compiled = com.uroboros.calculator.calculate(formula.id, it.inputs)
+            val compiled = formula.plan.run(it.inputs)
             check(compiled == formula.value(it.inputs))
             compiled
         }
@@ -53,9 +79,12 @@ internal data class VerifiedCalculation(
 internal val namePattern = Regex("""[\p{L}][\p{L}0-9_]{0,23}""")
 
 internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTime) {
-    private enum class Phase { IDLE, NAMES, OPEN, QUESTION, EDIT, CONTROL, CONFIRM, ERROR, CONFLICT }
+    private enum class Phase { IDLE, NAMES, OPEN, QUESTION, EDIT, CONTROL, BOUNDARY, CONFIRM, ERROR, CONFLICT }
     private var phase = Phase.IDLE
     private var names = emptyList<String>()
+    private var discount: Discount? = null
+    private val openLimit get() = if (discount == null) 15 else 12
+    private var corners = emptyList<List<Int>>()
     private val examples = mutableListOf<Example>()
     private val controls = mutableListOf<Example>()
     private var question = emptyList<Int>()
@@ -71,7 +100,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             Phase.IDLE -> return null
             Phase.NAMES -> Stage.INPUT
             Phase.CONFIRM -> Stage.PLAN
-            Phase.CONTROL -> Stage.PLAN
+            Phase.CONTROL, Phase.BOUNDARY -> Stage.PLAN
             else -> Stage.RULE
         }
         return BuildView(step, names.toList(), selected, source != null, reason = phase.name)
@@ -86,6 +115,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         clear()
         source = snapshot
         names = snapshot.state.labels
+        discount = snapshot.state.formula.discount
         examples.addAll(snapshot.state.examples)
         phase = Phase.ERROR
         return Reply("Сверил программу ${snapshot.revision.take(12)}. По сохранённой формуле " +
@@ -96,6 +126,8 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
     fun clear() {
         phase = Phase.IDLE
         names = emptyList()
+        discount = null
+        corners = emptyList()
         source = null
         failure = null
         examples.clear()
@@ -115,7 +147,8 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         if (!active) {
             if (direction(text) != "program") return null
             phase = Phase.NAMES
-            return Reply("Какие величины участвуют? Назови три или четыре через пробел. Например, цена количество доставка скидка.")
+            return Reply("Какие величины участвуют? Назови три или четыре через пробел. Например, цена количество доставка скидка. " +
+                "Если скидку нужно вычислять, напиши, например, «цена количество доставка; скидка 4 если цена >= 10 и количество >= 3».")
         }
         if (text.lowercase().trimEnd('.', '!') in setOf("отмена", "отмени", "нет", "стоп", "не надо"))
             return stop("Заказ отменён. Ничего не запускал.")
@@ -131,7 +164,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
                     "Изменилось условие? Напиши «Условие изменилось», чтобы заменить этот пример только в копии, " +
                     "«Ошибка в примере», чтобы ввести заново, или «Отмена».")
             }
-            if (examples.size >= 15) return stop("Вместе с новым примером не осталось места для контроля. Оригинал цел.")
+            if (examples.size >= openLimit) return stop("Вместе с новым примером не осталось места для контроля. Оригинал цел.")
             examples.add(row)
             return search()
         }
@@ -151,15 +184,29 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             }
         }
         if (phase == Phase.NAMES) {
-            val labels = text.split(Regex("""[ ,]+"""))
+            val labels = text.substringBefore(';').trim().split(Regex("""[ ,]+"""))
             if (labels.size !in 3..4 || labels.any { !namePattern.matches(it) } ||
                 labels.distinctBy { it.lowercase() }.size != labels.size)
                 return Reply("Нужны три или четыре разных коротких названия без пробелов.")
+            if (';' in text) {
+                if (labels.size != 3) return Reply("Для вычисляемой скидки нужны три величины до знака «;».")
+                discount = parseDiscount(text.substringAfter(';'), labels)
+                    ?: return Reply("Повтори названия и условие. Например, «цена количество доставка; скидка 4 если цена >= 10 и количество >= 3». " +
+                        "Используй две разные величины, пороги от −99 до 100 и скидку от 1 до 100.")
+            }
             names = labels
             phase = Phase.OPEN
+            if (discount != null) return Reply("Дай примеры в порядке ${names.joinToString(", ")}. " +
+                "Целые входы от −100 до 100. После знака = укажи итог с учётом скидки. " +
+                "По одному на строку, затем пустая строка. Четыре места оставлю для контроля порогов.")
             val example = if (labels.size == 3) "12 3 5 = 41" else "12 3 5 2 = 39"
             return Reply("Дай примеры в порядке ${names.joinToString(", ")}. Входы от −100 до 100, целые. " +
                 "По одному на строку, например $example. В конце нажми Enter на пустой строке.")
+        }
+        if (phase == Phase.BOUNDARY) {
+            val answer = text.toIntOrNull() ?: return boundaryQuestion()
+            controls.add(Example(corners[controls.size], answer))
+            return if (controls.size == corners.size) plan() else boundaryQuestion()
         }
         if (phase == Phase.CONFIRM) {
             if (text.lowercase() != "подтверждаю" || clock() - planned >= TimeUnit.MINUTES.toNanos(5))
@@ -200,7 +247,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
                 // ответы не удаляем, даже если нашлась единственная спорная строка.
                 val suspect = examples.indices.reversed().firstOrNull { i ->
                     editable(i, current) && CalculatorBoards.start(
-                        names.size, examples.filterIndexed { k, _ -> k != i } + answer
+                        names.size, examples.filterIndexed { k, _ -> k != i } + answer, discount
                     ).rules.isNotEmpty()
                 }
                 val suggestion = suspect?.let { i ->
@@ -223,7 +270,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         if ((examples + controls).any { it.inputs == row.inputs })
             return Reply("Такие входы уже были. Дай другой пример или отмени заказ.")
         rows.add(row)
-        if (examples.size + controls.size == if (open) 15 else 16) return if (open) search() else plan()
+        if (examples.size + controls.size == if (open) openLimit else 16) return if (open) search() else plan()
         return Reply("Принял. Ещё пример или пустая строка для продолжения.")
     }
 
@@ -266,7 +313,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         val revised = examples.take(keep).toMutableList().apply { set(editing, replacement) }
         if (revised.distinctBy { it.inputs }.size != revised.size)
             return Reply("Такие входы уже есть. Исправь строку или напиши «Назад».")
-        val next = if (initial) CalculatorBoards.start(names.size, revised)
+        val next = if (initial) CalculatorBoards.start(names.size, revised, discount)
             else current.before(editing).answer(replacement)
         if (next.rules.isEmpty()) return Reply("Эта правка исключает все варианты. Примеры сохранил. Попробуй ещё раз или напиши «Назад».")
         examples.clear()
@@ -275,21 +322,33 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         return search(next)
     }
 
-    private fun search(state: CalculatorBoards = CalculatorBoards.start(names.size, examples)): Reply {
+    private fun search(state: CalculatorBoards = CalculatorBoards.start(names.size, examples, discount)): Reply {
         check(state.size == examples.size && controls.isEmpty())
         boards = state
         val candidates = state.rules
         if (candidates.isEmpty()) return stop("Нет подходящей формулы. Проверь примеры. Пока доступны +, − и × с однократным использованием каждой величины.")
         if (candidates.size > 1) {
-            if (examples.size >= 15) return stop("Осталось несколько формул. Не могу выбрать без новой подсказки.")
+            if (examples.size >= openLimit) return stop("Осталось несколько формул. Не могу выбрать без новой подсказки.")
             question = Formula.question(candidates, names.size)
             phase = Phase.QUESTION
             return Reply(questionText(state))
         }
         selected = candidates.single()
+        discount?.let {
+            phase = Phase.BOUNDARY
+            corners = it.corners(examples)
+            return boundaryQuestion()
+        }
         phase = Phase.CONTROL
         return Reply("Две доски согласовали одну формулу. Дай отдельный контрольный пример с новыми входами. " +
             "Использую его только для проверки. Затем отправь пустую строку.")
+    }
+
+    private fun boundaryQuestion(): Reply {
+        val intro = if (controls.isEmpty()) "Формула выбрана. Сверим границы по исходной задаче. " +
+            "Эти ответы не участвуют в подборе. " else ""
+        val values = names.zip(corners[controls.size]).joinToString { (name, value) -> "$name $value" }
+        return Reply("${intro}Контроль ${controls.size + 1} из 4. Какой итог при таких значениях — $values? Напиши число.")
     }
 
     private fun plan(): Reply {
@@ -305,6 +364,28 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             "Если результаты совпадут, предложу сохранить программу. " +
             "Напиши «Подтверждаю» в течение пяти минут или «Отмена».")
     }
+}
+
+internal fun sampleDiscount(wrong: Int = -1): ConfirmedOrder<VerifiedCalculation> {
+    val chat = CalculatorDialogue()
+    fun say(line: String) = checkNotNull(chat.receive(line)).also { check(it.permit == null) }.text
+    say("Сделай калькулятор")
+    val labels = "цена количество доставка; скидка 4 если цена >= 10 и "
+    check("Повтори" in say(labels + "цена >= 3"))
+    check("Повтори" in say(labels + "количество >= -100"))
+    check("Повтори" in say(labels + "количество >= 3 или другое условие"))
+    say(labels + "количество >= 3")
+    say("12 3 5 = 37")
+    say("6 2 8 = 20")
+    check("Контроль 1 из 4" in say(""))
+    check("Контроль 1 из 4" in say("Подтверждаю"))
+    var reply = ""
+    for ((i, answer) in listOf(18, 27, 20, 26).withIndex()) {
+        reply = say((if (wrong == i) answer + 1 else answer).toString())
+        if (i < 3) check("Контроль ${i + 2} из 4" in reply)
+    }
+    check("цена ≥ 10 и количество ≥ 3" in reply && "контрольных — 4" in reply)
+    return checkNotNull(chat.receive("Подтверждаю")?.permit)
 }
 
 internal fun sampleCalculator(target: Int = 84, twoRows: Boolean = false): ConfirmedOrder<VerifiedCalculation> {

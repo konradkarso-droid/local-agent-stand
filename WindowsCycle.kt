@@ -100,6 +100,7 @@ internal fun checkOrderSteps() {
     try {
         val book = OrderJournal(directory.resolve("journal"))
         checkCorrection(directory, book)
+        checkDiscount(directory, book)
         val order = sampleCalculator(twoRows = true)
         val ticket = book.begin(order.kind, order.id)
         val steps = OrderSteps(order, ticket)
@@ -184,6 +185,30 @@ internal fun checkOrderSteps() {
             paths.sorted(Comparator.reverseOrder()).forEach { java.nio.file.Files.delete(it) }
         }
     }
+}
+
+private fun checkDiscount(directory: java.nio.file.Path, book: OrderJournal) {
+    val order = sampleDiscount()
+    val expected = "CALC1 37 20 18 27 20 26"
+    val ticket = book.begin(order.kind, order.id)
+    val steps = OrderSteps(order, ticket)
+    val payload = steps.start(order)
+    check(payload == """["CALC1","ab*c+d-",[[12,3,5,4],[6,2,8,0],[9,2,0,0],[9,3,0,0],[10,2,0,0],[10,3,0,4]]]""")
+    check(runCatching { order.consume() }.isFailure)
+    for (i in 0..3) {
+        val wrong = sampleDiscount(i)
+        check(wrong.order.wire() == payload)
+        check(runCatching { wrong.order.checked(expected) }.exceptionOrNull() is ControlMismatch)
+    }
+    check(runCatching { order.order.checked("CALC1 37 20 18 27 20 30") }.isFailure)
+    val value = steps.verify(order, expected)
+    steps.complete(value)
+    val source = Original.read(Delivery.save(value, directory, ChainProcess(continuation = ticket)))
+    check(source.state.examples.size == 2 && source.state.controlCount == 4)
+    check(source.state.formula.plan.descriptor == "ab*c+|0,10,1,3,4")
+    val replay = Reproduce(source, Example(listOf(10, 3, 5), 35))
+    check(replay.wire() == """["CALC1","ab*c+d-",[[10,3,5,4]]]""")
+    check(replay.checked("CALC1 31"))
 }
 
 private fun checkCorrection(directory: java.nio.file.Path, book: OrderJournal) {

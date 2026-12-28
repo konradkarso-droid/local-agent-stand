@@ -201,7 +201,7 @@ def build(offline=None, *, check_only=False):
                             package / "app/sandbox"], env=env, check=True, timeout=360)
             proof = root / "proof"
             proof.mkdir()
-            subprocess.run([exe, "--check-calculator", proof], cwd=package, check=True, timeout=70)
+            subprocess.run([exe, "--check-calculator", proof], cwd=package, check=True, timeout=110)
             (product_dir,) = proof.glob("Calculator-*")
             if not (product_dir / "sources.zip").is_file() or not (product_dir / "receipt.json").is_file():
                 raise RuntimeError("Выдача неполна")
@@ -213,6 +213,8 @@ def build(offline=None, *, check_only=False):
             copy_dir.rename(fixed)
             subprocess.run([fixed / "Calculator.exe", "--check-repair"], cwd=fixed, check=True, timeout=60)
             subprocess.run([moved / "Calculator.exe", "--check"], cwd=moved, check=True, timeout=60)
+            (conditional,) = (proof / "discount").glob("Calculator-*")
+            subprocess.run([conditional / "Calculator.exe", "--check-discount"], cwd=conditional, check=True, timeout=60)
         target = start.STATE / "Alexander"
         if target.exists() or target.is_symlink():
             raise FileExistsError(target)

@@ -28,7 +28,7 @@ internal object Delivery {
         val f = verified.formula
         val files = f.files().toMutableMap()
         files["examples.txt"] = verified.examples.joinToString("\n") { it.line() } + "\n"
-        files["calculation.txt"] = (listOf(f.id) + verified.labels).joinToString("\n") + "\n"
+        files["calculation.txt"] = (listOf(f.plan.descriptor) + verified.labels).joinToString("\n") + "\n"
         val revision = revision(files)
         val receipt = JSONObject().put("id", key).put("version", 1)
             .put("status", "passed").put("revision", revision)
@@ -38,11 +38,11 @@ internal object Delivery {
         files["receipt.json"] = receipt.toString(2)
         files["OfflineCalculator.kt"] = checkNotNull(javaClass.getResourceAsStream("/OfflineCalculator.kt"))
             .bufferedReader(Charsets.UTF_8).use { it.readText() }
-        val params = verified.labels.indices.joinToString(", ") { "x[$it]" }
+        val params = (0..f.plan.rule.length / 2).joinToString(", ") { "x[$it]" }
         files["CompiledRule.kt"] = "package com.uroboros.calculator\n\n" +
             files.getValue("kotlin/Parts.kt") + files.getValue("kotlin/Calculation.kt") +
             "fun calculate(id: String, x: List<Int>): Int {\n" +
-            "    require(id == \"${f.id}\")\n    return calculate($params)\n}\n"
+            "    require(id == \"${f.plan.rule}\")\n    return calculate($params)\n}\n"
         files["README.txt"] = """
             Калькулятор · $key
             ${f.format(verified.labels)}

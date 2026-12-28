@@ -622,6 +622,21 @@ private fun smokeTest() {
     panel.send.doClick()
     check("Расчёт отменён" in panel.log.text)
     panel.reset.doClick()
+    for (line in listOf("Сделай калькулятор", "цена количество доставка; скидка 4 если цена ≥ 10 и количество ≥ 3",
+            "12 3 5 = 37", "6 2 8 = 20", "")) {
+        panel.field.text = line
+        panel.field.postActionEvent()
+    }
+    check("Контроль 1 из 4" in panel.log.text)
+    val discountMap = FormulaMap(panel.skin) { file, part ->
+        check(file == 1 && "цена ≥ 10 и количество ≥ 3" in part)
+    }
+    discountMap.bind(checkNotNull(panel.workspace.view))
+    discountMap.components.filterIsInstance<JButton>().single { it.text == "Скидка" }.doClick()
+    panel.field.text = "Отмена"
+    panel.field.postActionEvent()
+    check("Заказ отменён" in panel.log.text && panel.workspace.view == null)
+    panel.reset.doClick()
     for (line in listOf("Сделай калькулятор", "цена количество доставка", "12 3 5 = 41", "6 2 8 = 20", "", "7 4 1 = 29", "")) {
         panel.field.text = line
         panel.field.postActionEvent()
@@ -787,6 +802,12 @@ fun main(args: Array<String>) {
             val folder = Delivery.save(result, parent, ChainProcess(continuation = worker.ticket))
             check("выдана" in book.describe(key) && folder.toString() in book.describe(key))
             checkRepair(folder, parent, book)
+            val discount = sampleDiscount()
+            val runner = ChainProcess()
+            val checked = runner.recorded(book, discount) { CalculatorRun(discount).execute(runner) }
+            val target = java.nio.file.Files.createDirectory(parent.resolve("discount"))
+            val issued = Delivery.save(checked, target, runner)
+            check(Original.read(issued).state.formula.discount != null)
         } catch (e: Exception) {
             kotlin.system.exitProcess(4)
         }

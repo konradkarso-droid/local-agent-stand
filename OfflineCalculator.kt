@@ -6,12 +6,51 @@ import java.nio.file.Path
 import javax.swing.*
 import javax.swing.border.EmptyBorder
 
+/** The two input positions are zero-based. Only numbers enter the descriptor. */
+data class Discount(val first: Int, val lower: Int, val second: Int, val other: Int, val amount: Int) {
+    init {
+        require(first in 0..2 && second in 0..2 && first != second)
+        require(lower in -99..100 && other in -99..100 && amount in 1..100)
+    }
+
+    fun encode() = listOf(first, lower, second, other, amount).joinToString(",")
+    fun apply(x: List<Int>): Int = if (x[first] >= lower && x[second] >= other) amount else 0
+
+    companion object {
+        fun decode(text: String): Discount {
+            val n = text.split(',').map(String::toInt)
+            require(n.size == 5)
+            return Discount(n[0], n[1], n[2], n[3], n[4]).also { require(it.encode() == text) }
+        }
+    }
+}
+
+/** CALC1 and the compiled catalogue see the same fourth operand. */
+class Calculation(val base: String, val discount: Discount?) {
+    val descriptor = base + (discount?.let { "|" + it.encode() } ?: "")
+    val rule = if (discount == null) base else base + "d-"
+    fun inputs(x: List<Int>) = if (discount == null) x else x + discount.apply(x)
+    fun run(x: List<Int>) = calculate(rule, inputs(x))
+
+    companion object {
+        fun read(id: String, size: Int): Calculation {
+            val base = id.substringBefore('|')
+            require(size in 3..4 && base.length == 2 * size - 1)
+            val discount = if (base == id) null else {
+                require(size == 3)
+                Discount.decode(id.substringAfter('|'))
+            }
+            return Calculation(base, discount)
+        }
+    }
+}
+
 /** Standalone product. Reads only the shipped calculation descriptor next to its JAR. */
 private class Product(val id: String, val names: List<String>) {
+    private val plan = Calculation.read(id, names.size)
     init {
-        require(names.size in 3..4 && id.length == 2 * names.size - 1)
         require(names.all { Regex("""[\p{L}][\p{L}0-9_]{0,23}""").matches(it) })
-        calculate(id, List(names.size) { 0 })
+        plan.run(List(names.size) { 0 })
     }
 
     fun window(): JPanel {
@@ -37,7 +76,10 @@ private class Product(val id: String, val names: List<String>) {
             font = Font("Segoe UI", if (size >= 22) Font.BOLD else Font.PLAIN, size)
         }
         add(0, 0, label("Калькулятор", 26), 2)
-        add(1, 0, label("Введите целые числа от −100 до 100", 15), 2)
+        val hint = plan.discount?.let {
+            "Скидка ${it.amount}, если ${names[it.first]} ≥ ${it.lower} и ${names[it.second]} ≥ ${it.other}"
+        }
+        add(1, 0, label("Целые числа от −100 до 100" + (hint?.let { " · $it" } ?: ""), 15), 2)
         val answer = label("Результат   —", 22)
         val fields = names.mapIndexed { i, name ->
             val field = JTextField(10).apply {
@@ -63,7 +105,7 @@ private class Product(val id: String, val names: List<String>) {
             if (bad >= 0) {
                 answer.text = "Проверьте поле № ${bad + 1}"
                 fields[bad].requestFocusInWindow()
-            } else answer.text = "Результат   ${calculate(id, x.filterNotNull())}"
+            } else answer.text = "Результат   ${plan.run(x.filterNotNull())}"
         }
         fields.forEach { field ->
             field.addActionListener { run.doClick() }
@@ -79,7 +121,8 @@ private class Product(val id: String, val names: List<String>) {
 
 fun main(args: Array<String>) {
     val repaired = args.contentEquals(arrayOf("--check-repair"))
-    val test = repaired || args.contentEquals(arrayOf("--check"))
+    val conditional = args.contentEquals(arrayOf("--check-discount"))
+    val test = repaired || conditional || args.contentEquals(arrayOf("--check"))
     if (test) System.setProperty("java.awt.headless", "true")
     try {
         require(test || args.isEmpty())
@@ -94,8 +137,12 @@ fun main(args: Array<String>) {
                 val fields = panel.components.filterIsInstance<JTextField>()
                 val button = panel.components.filterIsInstance<JButton>().single()
                 val answer = panel.components.filterIsInstance<JLabel>().last()
-                check(fields.size == 4)
-                val cases = listOf(listOf(12, 3, 5, 2) to 39,
+                check(fields.size == if (conditional) 3 else 4)
+                val cases = if (conditional) listOf(
+                    listOf(9, 2, 5) to 23, listOf(9, 3, 5) to 32,
+                    listOf(10, 2, 5) to 25, listOf(10, 3, 5) to 31,
+                    listOf(100, 100, -100) to 9896
+                ) else listOf(listOf(12, 3, 5, 2) to 39,
                     listOf(6, 2, 8, 1) to (if (repaired) 22 else 19),
                     listOf(17, 5, 3, 4) to (if (repaired) 83 else 84))
                 for ((inputs, expected) in cases) {

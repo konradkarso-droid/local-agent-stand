@@ -261,6 +261,7 @@ internal class Workspace(val skin: Skin, val log: JTextPane) : JPanel(BorderLayo
             }
             BuildView.State.WAIT -> when {
                 v.stage == Stage.SAVE -> t("Проверено · выберите папку", "Verified · choose a folder")
+                v.reason == "BOUNDARY" -> t("Проверяем границы скидки", "Checking discount thresholds")
                 v.reason == "CONTROL" -> t("Жду контрольный пример", "Waiting for a test case")
                 v.reason == "CONFIRM" -> t("Жду подтверждения", "Awaiting confirmation")
                 v.reason == "CONFLICT" -> t("Нужно уточнить условие", "Clarify the changed condition")
@@ -423,7 +424,9 @@ internal class FormulaMap(private val skin: Skin, private val inspect: (Int, Str
         points.clear()
         edges.clear()
         count = 0
-        val root = v.rule?.root ?: return
+        val rule = v.rule ?: return
+        val root = if (rule.discount == null) rule.root else Formula.Term('-', rule.root, Formula.Term('d'))
+        val names = if (rule.discount == null) v.labels else v.labels + skin.t("Скидка", "Discount")
         fun place(node: Formula.Term): Point {
             val children = listOfNotNull(node.left, node.right).map(::place)
             val level = if (children.isEmpty()) 0 else children.maxOf { it.level } + 1
@@ -432,9 +435,10 @@ internal class FormulaMap(private val skin: Skin, private val inspect: (Int, Str
                 '*' -> "×"
                 '-' -> "−"
                 '+' -> "+"
-                else -> v.labels[node.symbol - 'a']
+                else -> names[node.symbol - 'a']
             }
-            val part = node.format(v.labels)
+            val derived = node.symbol == 'd' && rule.discount != null
+            val part = if (derived || node == root) rule.format(v.labels) else node.format(names)
             val button = JButton(label).apply {
                 toolTipText = part
                 accessibleContext.accessibleName = part
@@ -443,7 +447,7 @@ internal class FormulaMap(private val skin: Skin, private val inspect: (Int, Str
                 border = EmptyBorder(0, 2, 0, 2)
                 font = face(if (level == 0) 12 else 15, level > 0)
                 addActionListener {
-                    inspect(if (level == 0) 0 else if (node == root) 1 else 2, part)
+                    inspect(if (derived || node == root) 1 else if (level == 0) 0 else 2, part)
                 }
             }
             add(button)
