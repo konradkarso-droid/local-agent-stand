@@ -10,7 +10,9 @@ private fun applyOp(op: String, a: Int, b: Int): Int = when (op) {
 }
 
 /** Только для испытания собранного локально каталога. В окно Windows не входит. */
-fun main(args: Array<String>) {
+fun main() {
+    val args = requireNotNull(readLine()).split(' ')
+    require(args.size in setOf(8, 11, 13))
     val (id, slots, op) = args
     val (a, b, outer, axis, inner) = args.slice(3..7).map(String::toInt)
     val join = args.drop(8)
