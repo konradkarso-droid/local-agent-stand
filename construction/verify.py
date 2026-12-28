@@ -15,7 +15,7 @@ import examples
 KOTLIN = "88b39213506532c816ff56348c07bbeefe0c8d18943bffbad11063cf97cac3e6"
 
 
-def compile_kotlin(root, compiler, work):
+def compile_kotlin(root, compiler, work, tasks=examples.TASKS):
     with compiler.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != KOTLIN:
             raise ValueError("Нужен compiler.zip из Forge-Tools")
@@ -24,7 +24,7 @@ def compile_kotlin(root, compiler, work):
             archive.extractall(work)
     home = work / "kotlinc"
     sources = []
-    for i, (n, _) in enumerate(examples.TASKS, 1):
+    for i, (n, _) in enumerate(tasks, 1):
         # Имена точек входа совпадают. Для совместной компиляции разделяем
         # файлы по пакетам во временной копии, оставляя тело без изменений.
         folder = work / f"p{i:02d}"
@@ -47,11 +47,11 @@ def compile_kotlin(root, compiler, work):
     return ["java", "-Xmx128m", "-cp", os.pathsep.join(map(str, (jar, home / "lib/kotlin-stdlib.jar")))]
 
 
-def verify(root, compiler):
+def verify(root, compiler, suite=examples):
     with tempfile.TemporaryDirectory() as tmp:
-        kotlin = compile_kotlin(root, compiler, Path(tmp)) if compiler else None
+        kotlin = compile_kotlin(root, compiler, Path(tmp), suite.TASKS) if compiler else None
         total = 0
-        for i, (n, target) in enumerate(examples.TASKS, 1):
+        for i, (n, target) in enumerate(suite.TASKS, 1):
             folder = root / f"{i:02d}" / "python"
             py = [sys.executable, "-B", "-S", "-X", "utf8"]
             batch = ("import sys\nfrom calculation import calculate\n"
@@ -59,7 +59,7 @@ def verify(root, compiler):
             runners = [(py + ["-c", batch], py + ["main.py"])]
             if kotlin:
                 runners.append((kotlin + [f"p{i:02d}.BatchKt"], kotlin + [f"p{i:02d}.MainKt"]))
-            lines = list(product(examples.GRID, repeat=n))
+            lines = list(product(suite.GRID, repeat=n))
             data = "".join(" ".join(map(str, row)) + "\n" for row in lines)
             expected = [target(*x) for x in lines]
             for command, launcher in runners:
@@ -71,12 +71,22 @@ def verify(root, compiler):
                 if int(value) != target(*args):
                     raise RuntimeError(f"Ошибка запуска задачи {i}")
             total += len(lines)
-        print("Python", total, "Kotlin", total if compiler else "пропущен", "задач", len(examples.TASKS))
+        print("Python", total, "Kotlin", total if compiler else "пропущен", "задач", len(suite.TASKS))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--compiler", type=Path, help="compiler.zip из Forge-Tools для запуска Kotlin")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--branches", action="store_true", help="Испытать примеры с условной поправкой")
+    group.add_argument("--nested", action="store_true", help="Испытать примеры с вложенными условиями")
     args = parser.parse_args()
-    verify(args.folder.resolve(), args.compiler)
+    if args.nested:
+        import nested_examples
+        verify(args.folder.resolve(), args.compiler, nested_examples)
+    elif args.branches:
+        import branch_examples
+        verify(args.folder.resolve(), args.compiler, branch_examples)
+    else:
+        verify(args.folder.resolve(), args.compiler)
