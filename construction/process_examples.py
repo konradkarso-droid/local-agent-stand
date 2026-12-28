@@ -14,18 +14,24 @@ def reader(index, k, m, low, *, swapped=False):
     (op, a, b), axis = tasks.SHAPES[index - 1]
     combine = {"+": operator.add, "-": operator.sub, "*": operator.mul}[op]
 
+    def by_formula(x, trace):
+        trace.append("formula")
+        return combine(x[a], x[b]) >= k
+
+    def by_input(x, trace):
+        trace.append("input")
+        return x[axis] >= m
+
+    first, second = (by_input, by_formula) if swapped else (by_formula, by_input)
+
     def read(x, channel):
         value = base(*x)
-        entered = False
-        if swapped:
-            if x[axis] >= m:
-                entered = True
-                if combine(x[a], x[b]) >= k:
-                    value -= 4
-        elif combine(x[a], x[b]) >= k:
-            entered = True
-            value += -4 if x[axis] >= m else low
+        trace = []
+        if first(x, trace):
+            value += -4 if second(x, trace) else low
+        if channel == "order":
+            return value, trace[0] == "input"
         return (None if channel == "entered" else value,
-                None if channel == "result" else entered)
+                None if channel == "result" else len(trace) == 2)
 
     return read
