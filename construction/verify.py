@@ -47,7 +47,7 @@ def compile_kotlin(root, compiler, work, tasks=examples.TASKS):
     return ["java", "-Xmx128m", "-cp", os.pathsep.join(map(str, (jar, home / "lib/kotlin-stdlib.jar")))]
 
 
-def verify(root, compiler, suite=examples):
+def verify(root, compiler, suite=examples, rows=None):
     with tempfile.TemporaryDirectory() as tmp:
         kotlin = compile_kotlin(root, compiler, Path(tmp), suite.TASKS) if compiler else None
         total = 0
@@ -59,14 +59,14 @@ def verify(root, compiler, suite=examples):
             runners = [(py + ["-c", batch], py + ["main.py"])]
             if kotlin:
                 runners.append((kotlin + [f"p{i:02d}.BatchKt"], kotlin + [f"p{i:02d}.MainKt"]))
-            lines = list(product(suite.GRID, repeat=n))
+            lines = list(rows(n, i) if rows else product(suite.GRID, repeat=n))
             data = "".join(" ".join(map(str, row)) + "\n" for row in lines)
             expected = [target(*x) for x in lines]
             for command, launcher in runners:
                 answer = subprocess.check_output(command, cwd=folder, input=data, text=True, timeout=30)
                 if list(map(int, answer.splitlines())) != expected:
                     raise RuntimeError(f"Расхождение на задаче {i}")
-                args = (11, 13, 17, 19)[:n]
+                args = (11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53)[:n]
                 value = subprocess.check_output([*launcher, *map(str, args)], cwd=folder, timeout=30)
                 if int(value) != target(*args):
                     raise RuntimeError(f"Ошибка запуска задачи {i}")
@@ -81,8 +81,16 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--branches", action="store_true", help="Испытать примеры с условной поправкой")
     group.add_argument("--nested", action="store_true", help="Испытать примеры с вложенными условиями")
+    group.add_argument("--composition", action="store_true", help="Проверить композиции функций")
+    group.add_argument("--linked", action="store_true", help="Проверить общее условие")
     args = parser.parse_args()
-    if args.nested:
+    if args.linked:
+        import linked_examples
+        verify(args.folder.resolve(), args.compiler, linked_examples, linked_examples.rows)
+    elif args.composition:
+        import composition_examples
+        verify(args.folder.resolve(), args.compiler, composition_examples, composition_examples.rows)
+    elif args.nested:
         import nested_examples
         verify(args.folder.resolve(), args.compiler, nested_examples)
     elif args.branches:

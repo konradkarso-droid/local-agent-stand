@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from math import isqrt
 
-from construction import branches, engine, parts
+from construction import branches, engine, parts, study
 
 # Область опыта совпадает с диапазоном консольных программ.
 LIMIT = 100
@@ -340,3 +340,33 @@ def solve(workshop, first, ask, control, *, policy="joint", budget=12, expand=Tr
     if len(paths) != 1 + int(plan.piece is not None) + int(plan.axis is not None):
         return done("untested")
     return done("candidate", plan=plan)
+
+
+def control_rows(n, plan, used):
+    """Соседние стороны обоих предполагаемых порогов на новых входах."""
+    if plan.piece is None:
+        return [r[:n] for r in study.HELD]
+    op, a, b = plan.piece
+    k = plan.outer
+    rows = []
+    for side in (-1, 0, 1):
+        for seed in range(32):
+            x = [73 - 3 * i - seed for i in range(n)]
+            v = k + min(0, side)
+            if a == b:
+                x[a] = (isqrt(v) if op == "*" else v // 2)
+                if seed % 2 and op == "*":
+                    x[a] *= -1
+            elif op == "*":
+                x[a], x[b] = (-1, -v) if seed % 2 else (1, v)
+                if seed % 4 >= 2:
+                    x[a], x[b] = x[b], x[a]
+            else:
+                x[a], x[b] = v - seed, seed if op == "+" else -seed
+            if plan.axis is not None:
+                x[plan.axis] = (plan.inner - 1 - seed if side == 0 else
+                                min(100, plan.inner + seed) if side > 0 else -50 + seed)
+            if tuple(x) not in used and tuple(x) not in rows:
+                rows.append(tuple(x))
+                break
+    return rows
