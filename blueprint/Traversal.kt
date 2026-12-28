@@ -8,7 +8,7 @@ internal enum class Side(val child: String, val known: String) {
         if (this == LEFT) rule.test(a, b, goal) else rule.test(b, a, goal)
 }
 
-private data class Node(val key: Char, val left: Node? = null, val right: Node? = null) {
+internal data class Node(val key: Char, val left: Node? = null, val right: Node? = null) {
     val index get() = key - '0'
     val leaf get() = left == null
 }
@@ -27,7 +27,7 @@ private fun tree(id: String): Node {
     return stack.single()
 }
 
-private data class Query(val id: String, val x: List<Int>, val goal: Int) {
+internal data class Query(val id: String, val x: List<Int>, val goal: Int) {
     val root = tree(id)
     init {
         require(x.size == 4 && x.all { it in -100..100 } && goal in -10000..10000)
@@ -58,7 +58,7 @@ private data class Observation(val query: Query, val value: Int?, val reads: Str
     }
 }
 
-private enum class Walk(val recurseLeft: Boolean, val recurseRight: Boolean) {
+internal enum class Walk(val recurseLeft: Boolean, val recurseRight: Boolean) {
     SHALLOW(false, false), LEFT_ONLY(true, false), RIGHT_ONLY(false, true),
     TREE(true, true), FOLD_LEFT(true, true), FOLD_RIGHT(true, true);
 
@@ -82,9 +82,9 @@ private enum class Walk(val recurseLeft: Boolean, val recurseRight: Boolean) {
     }
 }
 
-private data class Prediction(val value: Int, val reads: String)
+internal data class Prediction(val value: Int, val reads: String, val first: Char)
 
-private class Candidate(
+internal class Candidate(
     val walk: Walk, val side: Side?, val direct: List<Expr>, val inverse: List<Inverse>,
 ) {
     fun predict(q: Query): Prediction? {
@@ -94,7 +94,13 @@ private class Candidate(
                 reads.append(t.key)
                 return q.x[t.key - 'a']
             }
-            return direct[t.index].eval(value(t.left!!), value(t.right!!))
+            // Simulate the order of the emitted Kotlin operands, including b - a.
+            return when (val op = direct[t.index]) {
+                Expr.REVERSED -> value(t.right!!) - value(t.left!!)
+                Expr.FIRST -> value(t.left!!)
+                Expr.SECOND -> value(t.right!!)
+                else -> op.eval(value(t.left!!), value(t.right!!))
+            }
         }
         val root = walk.arrange(q.root)
         fun supported(t: Node): Boolean = t.leaf ||
@@ -102,6 +108,9 @@ private class Candidate(
                 supported(t.left!!) && supported(t.right!!))
         if (!supported(root)) return null
         val answer = value(root)
+        val flat = walk == Walk.FOLD_LEFT || walk == Walk.FOLD_RIGHT
+        // The flat implementation collects every leaf in source order before folding.
+        val first = if (flat) q.id.first() else reads.first()
         reads.clear()
         // Only model the reads of fits. Its Boolean answer is never requested here.
         fun follow(t: Node, goal: Int) {
@@ -115,7 +124,7 @@ private class Candidate(
             follow(pending, next)
         }
         follow(root, q.goal)
-        return Prediction(answer, reads.toString())
+        return Prediction(answer, if (flat) q.id.filter { it in 'a'..'d' } else reads.toString(), first)
     }
 
     private fun flatBody(): String {
@@ -169,16 +178,19 @@ private fun question(live: List<Candidate>): Query {
     for (a in 0..2) for (b in 0..2) for (c in 0..2)
         choices += Query("ab" + a + "cd" + b + c, listOf(11, 13, 17, 19), 1)
     return choices.minBy { q ->
-        val counts = live.mapNotNull { it.predict(q) }.groupingBy { it }.eachCount()
+        val counts = live.mapNotNull { it.predict(q) }.groupingBy { it.value to it.reads }.eachCount()
         counts.values.maxOrNull() ?: Int.MAX_VALUE
     }
 }
 
+internal fun candidates(direct: List<Expr>, reverse: Map<Side, List<Inverse>>) =
+    Walk.entries.map { Candidate(it, null, direct, emptyList()) } +
+        Side.entries.map { Candidate(Walk.TREE, it, direct, reverse.getValue(it)) }
+
 internal fun inferTraversal(
     direct: List<Expr>, reverse: Map<Side, List<Inverse>>, evidence: List<String>,
 ): Pair<String, String> {
-    val candidates = Walk.entries.map { Candidate(it, null, direct, emptyList()) } +
-        Side.entries.map { Candidate(Walk.TREE, it, direct, reverse.getValue(it)) }
+    val candidates = candidates(direct, reverse)
     val observed = evidence.map(Observation::parse)
     val fitsValue = candidates.filter { c -> observed.all { it.value == null || c.predict(it.query)?.value == it.value } }
     val survivors = fitsValue.filter { c -> observed.all { row ->

@@ -106,7 +106,7 @@ private fun <C, T : Any> infer(
  * Each pair must agree on every exact result and reject its alternatives. Bounded check,
  * not a proof over all integers. The check cannot certify the meaning of either tag.
  */
-private fun link(tag: Int, forward: List<Expr>, backward: List<Inverse>, side: Side): Pair<Expr, Inverse> {
+internal fun link(tag: Int, forward: List<Expr>, backward: List<Inverse>, side: Side): Pair<Expr, Inverse> {
     check(forward.isNotEmpty() && backward.isNotEmpty()) { "EXHAUSTED tag=$tag" }
     var checks = 0
     fun agrees(expr: Expr, test: Inverse): Boolean {
@@ -139,6 +139,9 @@ internal fun cases(arms: List<String>, otherwise: String, indent: String): Strin
     }
 }
 
+internal val inverseOptions = Expr.entries.map { Inverse.Ordinary(it) } +
+    OnZero.entries.flatMap { zero -> listOf(false, true).map { Inverse.Divide(zero, it) } }
+
 fun main() {
     val lines = generateSequence(::readLine).take(81).toList()
     val (observations, arithmetic) = lines.partition { it.startsWith("tree ") }
@@ -146,15 +149,12 @@ fun main() {
     require(samples.size in 1..64)
     require(observations.size <= 16)
     val groups = (0..2).map { tag -> samples.filter { it.tag == tag } }
-    val inverse = Expr.entries.map { Inverse.Ordinary(it) } +
-        OnZero.entries.flatMap { zero -> listOf(false, true).map { Inverse.Divide(zero, it) } }
-
     val forward = groups.mapIndexed { i, rows ->
         infer("value[$i]", Expr.entries, rows, { e, s -> e.eval(s.a, s.b) }, Sample::output)
     }
     val backwards = Side.entries.associateWith { side ->
         groups.mapIndexed { i, rows ->
-            infer("fits[$side,$i]", inverse, rows.filter { it.goal != null },
+            infer("fits[$side,$i]", inverseOptions, rows.filter { it.goal != null },
                 { rule, s -> side.test(rule, s.a, s.b, checkNotNull(s.goal)) }, { checkNotNull(it.accepts) })
         }
     }

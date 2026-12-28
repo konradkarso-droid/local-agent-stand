@@ -61,6 +61,7 @@ private fun data(name: String) = DataInputStream(File(name).inputStream().buffer
 fun main(args: Array<String>) {
     val names = listOf("ForgeCore.kt", "TextFold.kt", "LemmaDictionary.kt")
     val target = args.getOrNull(3)?.toInt()
+    val count = if (target == null) 0 else args[4].toInt().also { require(it == 2 || it == 4) }
     var generated = 0
     val limits = constants(File(args[2]).bufferedReader().useLines { LemmaDictionary.read(it) })
     val patterns = data("book").use { book ->
@@ -90,7 +91,7 @@ fun main(args: Array<String>) {
                             }
                             5 -> out.write(limits[plan.readUnsignedByte()])
                             6 -> {
-                                require(index == target && generated < 2 && plan.readUnsignedByte() == generated)
+                                require(index == target && generated < count && plan.readUnsignedByte() == generated)
                                 out.write(File("generated", generated.toString()).readBytes())
                                 generated++
                             }
@@ -101,7 +102,7 @@ fun main(args: Array<String>) {
                     check(out.size() == size)
                     File(bodies, index.toString()).outputStream().use { out.writeTo(it) }
                 }
-                check(generated == if (target == null) 0 else 2)
+                check(generated == count)
                 check(plan.read() == -1 && parts.read() == -1 && values.read() == -1)
             }
         }
