@@ -48,9 +48,9 @@ DEMO = tuple(ring(n, 7023+n, shift=n % 2) for n in (4, 5, 8, 15)) + (
 TASKS = [reference(spec, known) for spec, known in DEMO]
 
 
-def rows(n, index):
+def rows(n, index, suite=DEMO):
     rng = Random(6210+index)
-    spec, known = DEMO[index-1]
+    spec, known = suite[index-1]
     # Воспроизведение особого входа через первичные аргументы программы.
     high = [0]*(n//3)
     pulse = [0]*(n//3)
@@ -64,7 +64,14 @@ def rows(n, index):
     for i, j, (_, _, d), t in spec[2]:
         if (i, j) == known[1]:
             pulse[t] -= d
-    yield arguments(tuple(pulse))
+    # При нулевом первом аргументе и нулевых остальных модуль действительно
+    # выдаёт ноль. Обычная подстановка (1, 2, 0) даёт 2 вместо нуля.
+    width = len(pulse)
+    raw = list(arguments(tuple(pulse)))
+    for i, value in enumerate(pulse):
+        if not value:
+            raw[i] = raw[i+width] = 0
+    yield tuple(raw)
     # Независимые входы около порогов, затем произвольные первичные данные.
     for _ in range(1024):
         yield arguments(tuple(k+rng.randint(-3, 4) for k in high))

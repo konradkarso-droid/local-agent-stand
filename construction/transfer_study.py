@@ -23,8 +23,8 @@ def archive(scale="upstream"):
     return transfer.learn("#43/04", 4, rules(old.RING), old.START[3], old.GOAL[3], scale=scale)
 
 
-def build(ws, index, *, pattern):
-    spec, known = examples.DEMO[index]
+def build(ws, index, *, pattern, suite=examples, auto=None):
+    spec, known = suite.DEMO[index]
     static = feedback_study.prepare(ws, spec)
     result, _ = feedback_study.attempt(ws, spec, static)
     data = feedback_demo.graph(result)
@@ -38,8 +38,11 @@ def build(ws, index, *, pattern):
         goal = examples.goal(rules(spec), original)
         return tuple(goal[i] for i in order)
 
-    decision = transfer.diagnose(len(order), data["feedback"],
-                                 partial(transfer.propose, pattern), ask)
+    if auto is None:
+        decision = transfer.diagnose(len(order), data["feedback"],
+                                     partial(transfer.propose, pattern), ask)
+    else:
+        decision = auto.diagnose(len(order), data["feedback"], ask)
     data["snapshot"] = decision.patch
     if decision.expected is None:
         raise ValueError("Не воспроизведён цикл задания")
@@ -52,7 +55,12 @@ def build(ws, index, *, pattern):
     data["repair"] = dict(source=pattern.source, scale=pattern.scale, initial=decision.probe,
                           expected=decision.expected, periods=decision.periods,
                           bound=decision.bound, probe_evaluations=decision.evaluations)
-    repair_demo.validate(ws, result, data, examples, index)
+    if auto is not None:
+        data["repair"].update(scale=auto.projection, checked=auto.checked, views=auto.views)
+    raw = next(suite.rows(len(data["inputs"]), index+1))
+    if tuple(node.value(ws[3].forge, raw) for node in result["root"].roots) != decision.probe:
+        raise ValueError("Проба не воспроизвелась на первичных входах")
+    repair_demo.validate(ws, result, data, suite, index)
     return data
 
 
