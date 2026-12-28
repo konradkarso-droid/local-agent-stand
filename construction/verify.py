@@ -1,0 +1,82 @@
+"""Запускать только на доверенных демонстрационных файлах, отдельно от выдачи программ."""
+import argparse
+import hashlib
+from itertools import product
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import examples
+
+KOTLIN = "88b39213506532c816ff56348c07bbeefe0c8d18943bffbad11063cf97cac3e6"
+
+
+def compile_kotlin(root, compiler, work):
+    with compiler.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != KOTLIN:
+            raise ValueError("Нужен compiler.zip из Forge-Tools")
+        stream.seek(0)
+        with zipfile.ZipFile(stream) as archive:
+            archive.extractall(work)
+    home = work / "kotlinc"
+    sources = []
+    for i, (n, _) in enumerate(examples.TASKS, 1):
+        # Имена точек входа совпадают. Для совместной компиляции разделяем
+        # файлы по пакетам во временной копии, оставляя тело без изменений.
+        folder = work / f"p{i:02d}"
+        folder.mkdir()
+        for filename in ("Calculation.kt", "Parts.kt", "Main.kt", "Batch.kt"):
+            if filename == "Batch.kt":
+                args = ", ".join(f"row[{k}]" for k in range(n))
+                body = ('fun main() { generateSequence(::readLine).forEach { line ->\n'
+                        '    val row = line.split(" ").map(String::toInt)\n'
+                        f'    println(calculate({args}))\n' '}}\n')
+            else:
+                body = (root / f"{i:02d}" / "kotlin" / filename).read_text(encoding="utf-8")
+            dest = folder / filename
+            dest.write_text(f"package p{i:02d}\n\n" + body, encoding="utf-8")
+            sources.append(dest)
+    jar = work / "all.jar"
+    subprocess.run(["java", "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", home / "lib/*",
+                    "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", home,
+                    *sources, "-d", jar], check=True, timeout=180)
+    return ["java", "-Xmx128m", "-cp", os.pathsep.join(map(str, (jar, home / "lib/kotlin-stdlib.jar")))]
+
+
+def verify(root, compiler):
+    with tempfile.TemporaryDirectory() as tmp:
+        kotlin = compile_kotlin(root, compiler, Path(tmp)) if compiler else None
+        total = 0
+        for i, (n, target) in enumerate(examples.TASKS, 1):
+            folder = root / f"{i:02d}" / "python"
+            py = [sys.executable, "-B", "-S", "-X", "utf8"]
+            batch = ("import sys\nfrom calculation import calculate\n"
+                     "for line in sys.stdin: print(calculate(*map(int, line.split())))")
+            runners = [(py + ["-c", batch], py + ["main.py"])]
+            if kotlin:
+                runners.append((kotlin + [f"p{i:02d}.BatchKt"], kotlin + [f"p{i:02d}.MainKt"]))
+            lines = list(product(examples.GRID, repeat=n))
+            data = "".join(" ".join(map(str, row)) + "\n" for row in lines)
+            expected = [target(*x) for x in lines]
+            for command, launcher in runners:
+                answer = subprocess.check_output(command, cwd=folder, input=data, text=True, timeout=30)
+                if list(map(int, answer.splitlines())) != expected:
+                    raise RuntimeError(f"Расхождение на задаче {i}")
+                args = (11, 13, 17, 19)[:n]
+                value = subprocess.check_output([*launcher, *map(str, args)], cwd=folder, timeout=30)
+                if int(value) != target(*args):
+                    raise RuntimeError(f"Ошибка запуска задачи {i}")
+            total += len(lines)
+        print("Python", total, "Kotlin", total if compiler else "пропущен", "задач", len(examples.TASKS))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--compiler", type=Path, help="compiler.zip из Forge-Tools для запуска Kotlin")
+    args = parser.parse_args()
+    verify(args.folder.resolve(), args.compiler)
