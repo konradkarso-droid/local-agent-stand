@@ -60,6 +60,9 @@ private fun data(name: String) = DataInputStream(File(name).inputStream().buffer
 /** Только нумерованные тела. Пути восстанавливаются после независимой сверки SHA-256. */
 fun main(args: Array<String>) {
     val names = listOf("ForgeCore.kt", "TextFold.kt", "LemmaDictionary.kt")
+    val target = args.getOrNull(3)?.toInt()
+    val count = if (target == null) 0 else args[4].toInt().also { require(it == 2 || it == 4) }
+    var generated = 0
     val limits = constants(File(args[2]).bufferedReader().useLines { LemmaDictionary.read(it) })
     val patterns = data("book").use { book ->
         book.skipNBytes(args[0].toLong())
@@ -87,6 +90,11 @@ fun main(args: Array<String>) {
                                 out.write(file.readBytes())
                             }
                             5 -> out.write(limits[plan.readUnsignedByte()])
+                            6 -> {
+                                require(index == target && generated < count && plan.readUnsignedByte() == generated)
+                                out.write(File("generated", generated.toString()).readBytes())
+                                generated++
+                            }
                             else -> error("Неизвестная операция $op")
                         }
                         check(out.size() <= size)
@@ -94,6 +102,7 @@ fun main(args: Array<String>) {
                     check(out.size() == size)
                     File(bodies, index.toString()).outputStream().use { out.writeTo(it) }
                 }
+                check(generated == count)
                 check(plan.read() == -1 && parts.read() == -1 && values.read() == -1)
             }
         }

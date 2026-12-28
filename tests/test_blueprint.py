@@ -2,6 +2,7 @@
 import hashlib
 import json
 import lzma
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "blueprint"), *sys.path]):
     import capture
+    import profile_rules
     import rebuild
 
 
@@ -21,6 +23,35 @@ def example_core(spec):
 
 
 class Patterns(unittest.TestCase):
+    def test_formula_removes_every_body_and_preserves_surrounding_code(self):
+        source = formula_example(b"DO_NOT_INDEX")
+        erased = capture.remove_bodies(source, formula=True)
+        self.assertNotIn(b"DO_NOT_INDEX", erased)
+        self.assertEqual(erased, capture.remove_bodies(formula_example(b"xyz"), formula=True))
+        for i, marker in enumerate(capture.BLOCK_HOLES):
+            self.assertEqual(erased.count(marker), 1)
+            erased = erased.replace(marker, b" = DO_NOT_INDEX" + str(i).encode() + b"\n")
+        self.assertEqual(erased, source)
+        for damaged in (source + capture.BLOCK_HEADS[-1], source.replace(b"private val catalogue", b"val catalogue"),
+                        source.replace(b" = DO_NOT_INDEX2", b"")):
+            with self.assertRaises(ValueError):
+                capture.remove_bodies(damaged, formula=True)
+
+    def test_function_bodies_are_removed_before_indexing(self):
+        value, fits = capture.SIGNATURES
+        def fragment(a, b):
+            return (value + a + b"\n" + fits + b + b"\n        fun format(names: List<String>)")
+        erased = capture.remove_bodies(fragment(b" = SECRET_A\n", b" {\nSECRET_B\n}\n"))
+        other = capture.remove_bodies(fragment(b" = different\n", b" = false\n"))
+        self.assertEqual(erased, other)
+        self.assertNotIn(b"SECRET", erased)
+        for marker in capture.HOLES:
+            self.assertEqual(erased.count(marker), 1)
+        with self.assertRaises(ValueError):
+            capture.remove_bodies(erased)
+        with self.assertRaises(ValueError):
+            capture.remove_bodies(fragment(b" = 1\n", b" = true\n") + fits)
+
     def test_links_types_and_spelling(self):
         def form(line):
             return capture.shape(line)[0]
@@ -65,6 +96,94 @@ class Patterns(unittest.TestCase):
             capture.skeleton(data.replace(b"BUDGET", b"UNIQUE"), spec)
 
 
+def formula_example(secret):
+    a, b, c, d = [head + b" = " + secret + str(i).encode() + b"\n"
+                  for i, head in enumerate(capture.BLOCK_HEADS)]
+    return (a + b"\n" + b + b"\n" + c + b"    }\n\n    fun value(x: List<Int>) = root.value(x)\n"
+            + d + b"\n        private val catalogue by lazy { emptyList() }\n")
+
+
+class Precision(unittest.TestCase):
+    def test_restore_forwards_the_workload_and_budget(self):
+        manifest = dict(kind="desktop", version=4, files=[])
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, JAVA_HOME=folder), \
+                patch.dict(rebuild.TRUSTED, desktop=rebuild.tree_hash("desktop", [])), \
+                patch.object(rebuild, "unpack", return_value=manifest), patch.object(rebuild, "assemble") as call:
+            root = Path(folder)
+            rebuild.restore(root, root, root / "new", precision="trace", changes=1, profile="catalogue")
+            self.assertEqual(call.call_args.kwargs, dict(precision="trace", changes=1, profile="catalogue"))
+
+    def test_exact_is_separate_and_flexible_needs_pinned_v4(self):
+        manifest = dict(kind="desktop", version=4, files=[])
+        rebuild.check_precision(manifest, "exact", None, "custom")
+        with self.assertRaises(ValueError):
+            rebuild.check_precision(manifest, "exact", None, None, "catalogue")
+        for mode, changes, pin in (("behavior", 1, None), ("trace", 9, "custom"), ("exact", 0, None)):
+            with self.assertRaises(ValueError):
+                rebuild.check_precision(manifest, mode, changes, pin)
+        with patch.dict(rebuild.TRUSTED, desktop=rebuild.tree_hash("desktop", [])):
+            for mode in ("behavior", "trace"):
+                for changes in (None, 0, 1, 9):
+                    rebuild.check_precision(manifest, mode, changes, None)
+                for changes in (-1, 10, True):
+                    with self.assertRaises(ValueError):
+                        rebuild.check_precision(manifest, mode, changes, None)
+                for altered in (dict(version=3), dict(kind="mobile")):
+                    with self.assertRaises(ValueError):
+                        rebuild.check_precision({**manifest, **altered}, mode, None, None)
+                with self.assertRaises(ValueError):
+                    rebuild.check_precision(manifest, mode, None, rebuild.TRUSTED["desktop"])
+
+    def test_only_fits_may_vary(self):
+        self.assertEqual(rebuild.HOLES, capture.BLOCK_HOLES)
+        skeleton = capture.remove_bodies(formula_example(b"OLD"), formula=True)
+        fixed = formula_example(b"OLD").replace(b" = OLD1\n", rebuild.HOLES[1])
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+                rebuild, "FIXED", hashlib.sha256(fixed).hexdigest()):
+            root = Path(folder)
+            for i in range(4):
+                (root / str(i)).write_bytes(f" = OLD{i}\n".encode())
+            (root / "1").write_bytes(b" = newRule()\n")
+            self.assertEqual(rebuild.insert_bodies(skeleton, root),
+                             formula_example(b"OLD").replace(b"OLD1", b"newRule()"))
+            for damaged in (skeleton + b" ", skeleton + rebuild.HOLES[1],
+                            skeleton.replace(rebuild.HOLES[2], b"")):
+                with self.assertRaises(ValueError):
+                    rebuild.insert_bodies(damaged, root)
+            (root / "0").write_bytes(b" = otherRule()\n")
+            with self.assertRaises(ValueError):
+                rebuild.insert_bodies(skeleton, root)
+
+    def test_reflection_recomputes_subtraction_and_checks_both_boards(self):
+        class Forge:
+            @staticmethod
+            def rules(size):
+                return [("-", ("+", 0, 1), ("*", 2, 3))] * 266
+
+            @staticmethod
+            def value(t, x):
+                if type(t) is int:
+                    return x[t]
+                op, left, right = t
+                a, b = Forge.value(left, x), Forge.value(right, x)
+                return {"+": a + b, "-": a - b, "*": a * b}[op]
+
+            @staticmethod
+            def fits(t, x, goal):
+                return Forge.value(t, x) == goal
+
+        rows = list(profile_rules.profile(Forge))
+        self.assertEqual(len(rows), 4257)
+        self.assertEqual(rows[0], "10 4 21")
+        self.assertEqual(rows[1], "ab0cd21 2 3 5 7 -30 -30")
+        self.assertEqual(rows[2129], "dc2ba01 2 3 5 7 30 30")
+        self.assertEqual(list(profile_rules.profile(Forge, "catalogue")), rows[:2129])
+        with self.assertRaises(ValueError):
+            list(profile_rules.profile(Forge, "other"))
+        with patch.object(Forge, "fits", return_value=True), self.assertRaises(ValueError):
+            list(profile_rules.profile(Forge))
+
+
 class Format(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -74,6 +193,8 @@ class Format(unittest.TestCase):
         self.source.mkdir()
 
     def test_capture_exclusions(self):
+        with self.assertRaises(ValueError):
+            capture.capture(self.source, self.root / "output", "desktop", functions=True, formula=True)
         for name in ["test.keystore", "notes.db", "model.gguf", ".env", "private.pem"]:
             with self.subTest(name=name):
                 (self.source / name).touch()
@@ -82,6 +203,9 @@ class Format(unittest.TestCase):
                 (self.source / name).unlink()
         with self.assertRaises(FileExistsError):
             capture.capture(self.source, self.source / "own", "desktop")
+        (self.source / "file.kt").touch()
+        with self.assertRaisesRegex(ValueError, "WindowsRules"):
+            capture.capture(self.source, self.root / "output", "mobile", functions=True)
 
     def test_paths(self):
         for path in ["../run", "a/../b", "/a", "C:/bad", "one\\two", "a/nUL.txt",
@@ -124,13 +248,43 @@ class Format(unittest.TestCase):
             rebuild.seed(work, manifest)
             self.assertEqual((work / "ForgeCore.kt").read_bytes(), core)
 
+        # Two different bodies, same declarations. Only the inventory (the final
+        # external check) may change. No slot in any of the four streams can depend
+        # on the erased text, its shape, length or its repetitions.
+        target = self.source / capture.TARGET
+        for i, secret in enumerate([b"FIRST", b"A_LONGER_UNRELATED_NAME"]):
+            target.write_bytes(capture.SIGNATURES[0] + b" = " + secret + b"\n\n" +
+                               capture.SIGNATURES[1] + b" = " + secret + b"\n\n" +
+                               b"        fun format(names: List<String>)")
+            data = self.root / str(i)
+            stats = capture.capture(self.source, data, "desktop", functions=True)
+            self.assertGreater(stats["function_bytes"], 0)
+            self.assertEqual(rebuild.unpack(self.root / str(i), self.fresh(), stats["tree_sha256"])["version"], 3)
+        for part in ("book", "values", "parts", "plan", "inventory"):
+            def read(i):
+                return (self.root / str(i) / (part + ".xz")).read_bytes()
+            self.assertEqual(read(0) == read(1), part != "inventory")
+
+        for i, secret in enumerate([b"FIRST", b"A_LONGER_UNRELATED_NAME"]):
+            target.write_bytes(formula_example(secret))
+            data = self.root / ("block" + str(i))
+            stats = capture.capture(self.source, data, "desktop", formula=True)
+            self.assertEqual(stats["function_bytes"], 4 * (len(secret) + 5))
+            self.assertEqual(rebuild.unpack(data, self.fresh(), stats["tree_sha256"])["version"], 4)
+        for part in ("book", "values", "parts", "plan", "inventory"):
+            first, second = [(self.root / name / (part + ".xz")).read_bytes()
+                             for name in ("block0", "block1")]
+            self.assertEqual(first == second, part != "inventory")
+
+    def fresh(self):
+        return Path(tempfile.mkdtemp(dir=self.root))
+
     def pack(self, rows):
         manifest = dict(kind="desktop", version=1, book=2, files=rows)
         for part in ("book", "inventory", "parts", "plan", "values"):
             raw = json.dumps(manifest).encode() if part == "inventory" else b""
             (self.source / (part + ".xz")).write_bytes(lzma.compress(raw, preset=0))
-        work = Path(tempfile.mkdtemp(dir=self.root))
-        return work
+        return self.fresh()
 
     def test_pin_covers_path_mode_size_and_content(self):
         rows = [["one", 4, "0" * 64, False]]
