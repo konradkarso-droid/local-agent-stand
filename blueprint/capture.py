@@ -25,15 +25,25 @@ TARGET = "WindowsRules.kt"
 SIGNATURES = (b"        fun value(x: List<Int>): Int",
               b"        fun fits(x: List<Int>, goal: Long): Boolean")
 HOLES = (b"@term-value@\n", b"@term-fits@\n")
+BLOCK_HEADS = SIGNATURES + (b"        fun format(names: List<String>): String",
+                            b"        private fun parse(id: String, n: Int): Formula")
+BLOCK_HOLES = HOLES + (b"@term-format@\n", b"@formula-parse@\n")
 
 
-def remove_bodies(source):
+def remove_bodies(source, *, formula=False):
     """Keep declarations. Erase before counting forms, building templates or deduplicating."""
-    for head, after, hole in zip(SIGNATURES, (*SIGNATURES[1:], b"        fun format(names:"), HOLES):
-        if source.count(head) != 1 or source.count(after) != 1 or hole in source:
+    heads = BLOCK_HEADS if formula else SIGNATURES
+    ends = (SIGNATURES[1], b"        fun format(names:")
+    if formula:
+        ends += (b"    }\n\n    fun value(x: List<Int>)", b"        private val catalogue by lazy")
+    for head, after, hole in zip(heads, ends, BLOCK_HOLES):
+        if source.count(head) != 1 or source.count(b"\n" + after) != 1 or hole in source:
             raise ValueError("Изменился контракт Term")
         begin = source.index(head) + len(head)
         end = source.index(b"\n" + after, begin)
+        # A marker owns the LF of the erased body. Keep any blank separator.
+        if after.startswith(b"    }"):
+            end += 1
         if not source[begin:end].strip():
             raise ValueError("Нет тела функции")
         source = source[:begin] + hole + source[end:]
@@ -104,7 +114,10 @@ def scan(files, excluded):
     return {k for k in varies if counts[k] >= 3}, {k for k, n in literal.items() if n >= 2}
 
 
-def capture(source, dest, kind, measure=False, library=None, functions=False):
+def capture(source, dest, kind, measure=False, library=None, functions=False, formula=False):
+    if functions and formula:
+        raise ValueError("Выберите один режим синтеза")
+    heads, holes = (BLOCK_HEADS, BLOCK_HOLES) if formula else (SIGNATURES, HOLES)
     if dest.exists() or dest.is_symlink() or dest.resolve().is_relative_to(source.resolve()):
         raise FileExistsError("Нужен новый каталог за пределами исходников")
     files, inventory = {}, []
@@ -141,14 +154,14 @@ def capture(source, dest, kind, measure=False, library=None, functions=False):
                 del files[name]
         stats["reference_files"] = len(references)
     if measure:
-        # Control only. Include the two original bodies for an equal, complete target.
+        # Control only. Include all original bodies for an equal, complete target.
         control = list(files.values())
-    if functions:
+    if functions or formula:
         if kind != "desktop" or TARGET not in files:
             raise ValueError("Нужно настольное дерево с WindowsRules.kt")
         original_size = len(files[TARGET])
-        files[TARGET] = remove_bodies(files[TARGET])
-        stats["function_bytes"] = original_size - len(files[TARGET]) + sum(map(len, HOLES))
+        files[TARGET] = remove_bodies(files[TARGET], formula=formula)
+        stats["function_bytes"] = original_size - len(files[TARGET]) + sum(map(len, holes))
     spec = recipe()
     seed_data = [skeleton(files[seeds[0]], spec), files[seeds[1]], files[seeds[2]]]
     shapes, common = scan(files, set(seeds))
@@ -197,11 +210,11 @@ def capture(source, dest, kind, measure=False, library=None, functions=False):
             stats["duplicate_bytes"] += len(data)
         elif Path(name).suffix in (".kt", ".py", ".java", ".cpp", ".h", ".kts"):
             for line in data.splitlines(keepends=True):
-                if functions and name == TARGET and line.endswith(HOLES):
-                    i = next(i for i, marker in enumerate(HOLES) if line.endswith(marker))
-                    if line != SIGNATURES[i] + HOLES[i]:
+                if (functions or formula) and name == TARGET and line.endswith(holes):
+                    i = next(i for i, marker in enumerate(holes) if line.endswith(marker))
+                    if line != heads[i] + holes[i]:
                         raise ValueError("Изменилась строка объявления")
-                    raw.extend(SIGNATURES[i])
+                    raw.extend(heads[i])
                     flush()
                     plan.extend((6, i))
                     continue
@@ -244,6 +257,8 @@ def capture(source, dest, kind, measure=False, library=None, functions=False):
         header.update(version=2, references=references)
     if functions:
         header.update(version=3)
+    if formula:
+        header.update(version=4)
     manifest = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode()
     buffers["inventory"] = manifest
     # Тот же список имён, сумм и прав. В контрольном архиве все тела подряд.
@@ -270,6 +285,9 @@ if __name__ == "__main__":
     parser.add_argument("dest", type=Path)
     parser.add_argument("--library", type=Path, help="Ссылаться на точные совпадения с мобильным деревом")
     parser.add_argument("--measure", action="store_true", help="Дополнительно сравнить с обычным сжатием")
-    parser.add_argument("--functions", action="store_true", help="Убрать тела Term.value и Term.fits")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--functions", action="store_true", help="Убрать тела Term.value и Term.fits")
+    mode.add_argument("--formula", action="store_true", help="Убрать также Term.format и Formula.parse")
     args = parser.parse_args()
-    print(json.dumps(capture(args.source, args.dest, args.kind, args.measure, args.library, args.functions), indent=2))
+    print(json.dumps(capture(args.source, args.dest, args.kind, args.measure, args.library,
+                             args.functions, args.formula), indent=2))
