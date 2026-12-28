@@ -66,7 +66,7 @@ def verify(root, compiler, suite=examples, rows=None):
                 answer = subprocess.check_output(command, cwd=folder, input=data, text=True, timeout=30)
                 if list(map(int, answer.splitlines())) != expected:
                     raise RuntimeError(f"Расхождение на задаче {i}")
-                args = (11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53)[:n]
+                args = ((11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53) * 6)[:n]
                 value = subprocess.check_output([*launcher, *map(str, args)], cwd=folder, timeout=30)
                 if int(value) != target(*args):
                     raise RuntimeError(f"Ошибка запуска задачи {i}")
@@ -83,8 +83,12 @@ if __name__ == "__main__":
     group.add_argument("--nested", action="store_true", help="Испытать примеры с вложенными условиями")
     group.add_argument("--composition", action="store_true", help="Проверить композиции функций")
     group.add_argument("--linked", action="store_true", help="Проверить общее условие")
+    group.add_argument("--hierarchy", action="store_true", help="Проверить дерево модулей")
     args = parser.parse_args()
-    if args.linked:
+    if args.hierarchy:
+        import hierarchy_examples
+        verify(args.folder.resolve(), args.compiler, hierarchy_examples, hierarchy_examples.rows)
+    elif args.linked:
         import linked_examples
         verify(args.folder.resolve(), args.compiler, linked_examples, linked_examples.rows)
     elif args.composition:

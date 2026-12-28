@@ -15,7 +15,7 @@ class Link:
         return self.amount if a >= self.first and b >= self.second else 0
 
 
-def probes(call, forge, costs):
+def probes(call, forge, costs, *, negative=False):
     """Ищем прообразы 1…100 для конкретной восстановленной функции.
     Неудача ограниченного поиска не доказывает недостижимость."""
     found = {}
@@ -26,9 +26,9 @@ def probes(call, forge, costs):
                 row = (*fixed[:axis], v, *fixed[axis:])
                 y = forge.value(call.plan.root, row) + call.plan.adjustment(row)
                 costs["inverse"] += 1
-                if 1 <= y <= 100:
+                if 1 <= y <= 100 or (negative and y == -100):
                     found.setdefault(y, row)
-                if len(found) == 100:
+                if len(found) == 100 + int(negative):
                     return found
     return found
 
@@ -48,6 +48,10 @@ def infer(calls, forge, read, costs):
                 row[i] = v
         return read(tuple(row), "joint") - x - y
 
+    return infer_rule(difference)
+
+
+def infer_rule(difference):
     amount = difference(100, 100)
     if amount is None:
         return "unresolved", None
