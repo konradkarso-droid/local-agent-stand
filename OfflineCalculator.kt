@@ -6,21 +6,43 @@ import java.nio.file.Path
 import javax.swing.*
 import javax.swing.border.EmptyBorder
 
-/** The two input positions are zero-based. Only numbers enter the descriptor. */
-data class Discount(val first: Int, val lower: Int, val second: Int, val other: Int, val amount: Int) {
+/** Both the limit and its nearest excluded neighbour must be valid inputs. */
+data class Threshold(val index: Int, val limit: Int, val maximum: Boolean = false) {
+    val outside = limit + if (maximum) 1 else -1
+    val operator = if (maximum) "<=" else ">="
+
     init {
-        require(first in 0..2 && second in 0..2 && first != second)
-        require(lower in -99..100 && other in -99..100 && amount in 1..100)
+        require(index in 0..2 && limit in -100..100 && outside in -100..100)
     }
 
-    fun encode() = listOf(first, lower, second, other, amount).joinToString(",")
-    fun apply(x: List<Int>): Int = if (x[first] >= lower && x[second] >= other) amount else 0
+    fun accepts(n: Int) = if (maximum) n <= limit else n >= limit
+    fun format(names: List<String>) = names[index] + (if (maximum) " ≤ " else " ≥ ") + limit
+}
+
+data class Discount(val first: Threshold, val second: Threshold, val amount: Int) {
+    constructor(first: Int, lower: Int, second: Int, other: Int, amount: Int) :
+        this(Threshold(first, lower), Threshold(second, other), amount)
+
+    init {
+        require(first.index != second.index && amount in 1..100)
+    }
+
+    fun condition(names: List<String>) = first.format(names) + " и " + second.format(names)
+    fun apply(x: List<Int>) = if (first.accepts(x[first.index]) && second.accepts(x[second.index])) amount else 0
+
+    // Keep existing descriptions byte-for-byte when both limits are lower bounds.
+    fun encode(): String {
+        val fields = "${first.index},${first.limit},${second.index},${second.limit},$amount"
+        return if (!first.maximum && !second.maximum) fields else "$fields,${first.operator},${second.operator}"
+    }
 
     companion object {
         fun decode(text: String): Discount {
-            val n = text.split(',').map(String::toInt)
-            require(n.size == 5)
-            return Discount(n[0], n[1], n[2], n[3], n[4]).also { require(it.encode() == text) }
+            val parts = text.split(',')
+            require(parts.size == 5 || parts.size == 7)
+            fun bound(i: Int) = Threshold(parts[2 * i].toInt(), parts[2 * i + 1].toInt(),
+                parts.getOrNull(5 + i) == "<=")
+            return Discount(bound(0), bound(1), parts[4].toInt()).also { require(it.encode() == text) }
         }
     }
 }
@@ -77,7 +99,7 @@ private class Product(val id: String, val names: List<String>) {
         }
         add(0, 0, label("Калькулятор", 26), 2)
         val hint = plan.discount?.let {
-            "Скидка ${it.amount}, если ${names[it.first]} ≥ ${it.lower} и ${names[it.second]} ≥ ${it.other}"
+            "Скидка ${it.amount}, если ${it.condition(names)}"
         }
         add(1, 0, label("Целые числа от −100 до 100" + (hint?.let { " · $it" } ?: ""), 15), 2)
         val answer = label("Результат   —", 22)
@@ -122,7 +144,8 @@ private class Product(val id: String, val names: List<String>) {
 fun main(args: Array<String>) {
     val repaired = args.contentEquals(arrayOf("--check-repair"))
     val conditional = args.contentEquals(arrayOf("--check-discount"))
-    val test = repaired || conditional || args.contentEquals(arrayOf("--check"))
+    val range = args.contentEquals(arrayOf("--check-range"))
+    val test = range || repaired || conditional || args.contentEquals(arrayOf("--check"))
     if (test) System.setProperty("java.awt.headless", "true")
     try {
         require(test || args.isEmpty())
@@ -137,8 +160,12 @@ fun main(args: Array<String>) {
                 val fields = panel.components.filterIsInstance<JTextField>()
                 val button = panel.components.filterIsInstance<JButton>().single()
                 val answer = panel.components.filterIsInstance<JLabel>().last()
-                check(fields.size == if (conditional) 3 else 4)
-                val cases = if (conditional) listOf(
+                check(fields.size == if (conditional || range) 3 else 4)
+                val cases = if (range) listOf(
+                    listOf(5, 2, 11) to 21, listOf(5, 2, 10) to 20,
+                    listOf(5, 3, 11) to 26, listOf(5, 3, 10) to 21,
+                    listOf(100, 100, -100) to 9896, listOf(100, 100, 100) to 10100
+                ) else if (conditional) listOf(
                     listOf(9, 2, 5) to 23, listOf(9, 3, 5) to 32,
                     listOf(10, 2, 5) to 25, listOf(10, 3, 5) to 31,
                     listOf(100, 100, -100) to 9896

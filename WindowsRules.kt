@@ -2,6 +2,7 @@ package com.uroboros.will.tasks
 
 import com.uroboros.calculator.Calculation
 import com.uroboros.calculator.Discount
+import com.uroboros.calculator.Threshold
 import com.uroboros.will.forge.RepairBoards
 import org.json.JSONObject
 
@@ -55,13 +56,15 @@ internal class Formula private constructor(val id: String, val root: Term, val d
 
     fun value(x: List<Int>) = root.value(x) - (discount?.apply(x) ?: 0)
     fun format(names: List<String>) = root.format(names) + (discount?.let {
-        " − ${it.amount}, если ${names[it.first]} ≥ ${it.lower} и ${names[it.second]} ≥ ${it.other}. Иначе без скидки."
+        " − ${it.amount}, если ${it.condition(names)}. Иначе без скидки."
     } ?: "")
 
     fun fits(row: Example): Boolean {
         // Обратная доска восстанавливает сумму до скидки независимо от проекции CALC1.
         val d = discount
-        val restore = if (d == null || row.inputs[d.first] < d.lower || row.inputs[d.second] < d.other) 0 else d.amount
+        fun excluded(t: Threshold) =
+            if (t.maximum) row.inputs[t.index] > t.limit else row.inputs[t.index] < t.limit
+        val restore = if (d == null || excluded(d.first) || excluded(d.second)) 0 else d.amount
         return root.fits(row.inputs, row.expected.toLong() + restore)
     }
     fun agrees(row: Example): Boolean {
@@ -81,15 +84,16 @@ internal class Formula private constructor(val id: String, val root: Term, val d
         val expanded = source(4).getJSONObject(plan.rule)
         for (path in paths.filterNot { it.endsWith("/Main.kt") || it.endsWith("/main.py") })
             files[path] = expanded.getString(path)
-        val left = "abc"[d.first]
-        val right = "abc"[d.second]
+        fun condition(t: Threshold) = "${"abc"[t.index]} ${t.operator} ${t.limit}"
+        val left = condition(d.first)
+        val right = condition(d.second)
         files["kotlin/Calculation.kt"] = files.getValue("kotlin/Calculation.kt") +
             "\nfun calculate(a: Int, b: Int, c: Int): Int =\n" +
-            "    calculate(a, b, c, if ($left >= ${d.lower} && $right >= ${d.other}) ${d.amount} else 0)\n"
+            "    calculate(a, b, c, if ($left && $right) ${d.amount} else 0)\n"
         files["python/calculation.py"] = files.getValue("python/calculation.py")
             .replaceFirst("def calculate(", "def _base(") +
             "\ndef calculate(a: int, b: int, c: int) -> int:\n" +
-            "    return _base(a, b, c, ${d.amount} if $left >= ${d.lower} and $right >= ${d.other} else 0)\n"
+            "    return _base(a, b, c, ${d.amount} if $left and $right else 0)\n"
         return files
     }
 

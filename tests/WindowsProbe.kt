@@ -163,6 +163,58 @@ private fun checkDiscountRules() {
     check(runCatching { Calculation.read("ab*c+d-|0,1,2,3,4", 4) }.isFailure)
 }
 
+private fun checkRanges() {
+    val names = listOf("цена", "количество", "расстояние")
+    fun terms(x: String, y: String) = DiscountTerms.parse(
+        "скидка 4 если количество $x и расстояние $y", names)
+    check(terms(">= -100", "<= 10") == null && terms(">= 3", "≤ 100") == null)
+    check(terms("> 0", "≤ 99") == null && terms("≤ 0", "< ?") == null)
+    check(terms("≥ 3", "<= 10")!!.fixed!!.encode() == "1,3,2,10,4,>=,<=")
+    check(terms("≥ 3", "≥ 10")!!.fixed!!.encode() == "1,3,2,10,4")
+    for (bad in listOf(">=,>=", "<=,==", "<=,>", "<=,<=,0", "<=", "1,0")) {
+        check(runCatching { Discount.decode("1,3,2,10,4,$bad") }.isFailure)
+    }
+    fun upper(value: Int, maximum: Boolean) = if (maximum) -value else value
+    for (x in listOf(false, true)) for (y in listOf(false, true)) {
+        val left = if (x) "≤" else ">="
+        val right = if (y) "<=" else "≥"
+        val unknown = terms("$left ?", "$right ?")!!
+        for (a in listOf(-99, 0, 100)) for (b in listOf(-99, 0, 100)) {
+            val actualA = upper(a, x)
+            val actualB = upper(b, y)
+            val d = terms("$left $actualA", "$right $actualB")!!.fixed!!
+            val restored = Discount.decode(d.encode())
+            check(restored == d)
+            val rules = CalculatorBoards.start(3, emptyList(), restored).rules
+            val rows = mutableListOf<Example>()
+            for (i in a - 1..a) for (j in b - 1..b) {
+                val input = listOf(7, upper(i, x), upper(j, y))
+                val cut = if (i == a && j == b) 4 else 0
+                val expected = 7 * input[1] + input[2] - cut
+                rows.add(Example(input, expected))
+                for ((plain, rule) in Formula.all(3).zip(rules)) {
+                    val want = plain.value(input) - cut
+                    check(rule.agrees(Example(input, want)) && rule.plan.run(input) == want)
+                }
+            }
+            // Multiple formulae can agree on the same corners. The requested pair must survive.
+            var options = unknown.possible(rows)
+            while (options.size > 1) {
+                options = options.answer(a <= options.question.x && b <= options.question.y)
+            }
+            check(options.single() == d)
+        }
+    }
+    val order = sampleDeliveryRange()
+    check(order.consume() == """["CALC1","ab*c+d-",[[5,3,8,4],[6,2,8,0],[7,3,11,0],[0,3,8,4],[1,2,11,0],[1,2,10,0],[1,3,11,0],[1,3,10,4]]]""")
+    check(runCatching { order.order.checked("CALC1 19 20 32 4 13 12 10 9") }.isFailure)
+    val result = order.order.checked("CALC1 19 20 32 4 13 12 14 9")
+    check(result.formula.plan.descriptor == "ab*c+|1,3,2,10,4,>=,<=")
+    val files = result.formula.files()
+    check("b >= 3 && c <= 10" in files.getValue("kotlin/Calculation.kt"))
+    check("b >= 3 and c <= 10" in files.getValue("python/calculation.py"))
+}
+
 private fun checkThresholdQuestions() {
     val names = listOf("цена", "количество", "доставка")
     fun bounds(a: String, b: String) = checkNotNull(DiscountTerms.parse(
@@ -219,6 +271,7 @@ private fun checkThresholdQuestions() {
 
 fun main(args: Array<String>) {
     checkThresholdQuestions()
+    checkRanges()
     checkDiscountRules()
     checkRevisionChange(java.nio.file.Path.of(args.single()))
     verify(3, "ab+c-")
