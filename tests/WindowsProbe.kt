@@ -3,6 +3,13 @@ package com.uroboros.will.tasks
 import com.uroboros.calculator.Calculation
 import com.uroboros.calculator.Discount
 import com.uroboros.calculator.calculate
+import com.uroboros.initiative.LocalTools.Tool
+import java.awt.Container
+import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import javax.swing.JButton
+import javax.swing.SwingUtilities
 
 /** Только испытание. Источник подсказывает форму расчёта, но не даёт
  * ответа за новый заказ. Контроль не участвует в выборе вопроса. */
@@ -269,7 +276,139 @@ private fun checkThresholdQuestions() {
     }
 }
 
+/** Synthetic receipts only. Reading them must not grant a retry or inspect a destination. */
+private fun checkDesktopInitiative(root: java.nio.file.Path) {
+    val directory = Files.createTempDirectory(root, "initiative-")
+    val book = OrderJournal(directory)
+    val study = WindowStudy()
+    val missing = study.inspect(Tool.FORGE) { book }
+    check(!missing.observed && "584" in missing.message && "ещё нет" in missing.message)
+    check(Files.list(directory).use { it.count() } == 0L)
+    study.finishReceipt(missing)
+    study.leaveTopic()
+    check(study.turn("Кузница снова зависла.") == null)
+    val first = book.begin(OrderJournal.Kind.REPAIR)
+    first.append("RUN")
+    first.append("REPRODUCED")
+    first.append("RUN")
+    check(first.audit() == null)
+    first.append("STOP", cause = OrderJournal.StopCause.CONTROL)
+    val published = book.begin(OrderJournal.Kind.CREATE)
+    published.append("RUN")
+    published.append("VERIFIED")
+    check(published.audit() == null)
+    val destination = directory.resolve("never-open")
+    published.append("SAVING", destination)
+    check(published.audit() == null)
+    published.append("PUBLISHED")
+    val delivery = checkNotNull(published.audit())
+    check(delivery.status == OrderJournal.Status.PUBLISHED && "never-open" !in delivery.message)
+    check(Files.notExists(destination))
+    val stopped = checkNotNull(first.audit())
+    check(stopped.status == OrderJournal.Status.STOP && "расхождение воспроизведено" in stopped.message)
+    check("Допущено проб — 2" in stopped.message)
+    study.finishReceipt(WindowStudy.Reading(stopped.message, stopped.known))
+    study.leaveTopic()
+    check((study.turn("Кузница снова зависла.") as WindowStudy.Turn.Read).proposed)
+    val chain = book.begin(OrderJournal.Kind.CHAIN)
+    chain.append("RUN")
+    chain.append("DONE")
+    check(chain.audit()?.status == OrderJournal.Status.DONE)
+    val cancelled = book.begin(OrderJournal.Kind.CHAIN)
+    cancelled.append("CANCEL")
+    check(cancelled.audit() == null)
+    val model = book.begin(OrderJournal.Kind.FALCON)
+    model.append("STOP")
+    check(model.audit() == null)
+    // Still structurally valid with the same id and status. It is not the original receipt.
+    val file = directory.resolve("${first.id}.jsonl")
+    val changed = Files.readString(file).replace("CONTROL", "EXPERIMENT")
+    Files.writeString(file, changed)
+    check(book.status(first.id) == OrderJournal.Status.STOP)
+    check(first.audit()?.status == OrderJournal.Status.UNKNOWN && Files.readString(file) == changed)
+    Files.delete(file)
+    check(first.audit()?.status == OrderJournal.Status.UNKNOWN && Files.notExists(file))
+    check(!study.receipt(first.id) { book }.observed)
+    check(!study.receipt("../other") { book }.observed)
+}
+
+/** This probe runs before packaging the Sandbox. No process may start. */
+private fun checkWindowStop(root: java.nio.file.Path) {
+    check(Window::class.java.getResource("/sandbox.sha256") == null)
+    val directory = Files.createTempDirectory(root, "window-stop-")
+    val journal = OrderJournal(directory)
+    lateinit var window: Window
+    val returned = CountDownLatch(1)
+    SwingUtilities.invokeAndWait {
+        window = Window { journal }
+        for (text in listOf("Умножь число на три, затем прибавь пять", "7")) {
+            window.field.text = text
+            window.send.doClick(0)
+        }
+        check("План для числа 7" in window.log.text && Files.list(directory).use { it.count() } == 0L)
+        window.send.addPropertyChangeListener("enabled") { if (it.newValue == true) returned.countDown() }
+        window.field.text = "Подтверждаю"
+        window.send.doClick(0)
+    }
+    check(returned.await(15, TimeUnit.SECONDS))
+    SwingUtilities.invokeAndWait {
+        val log = window.log.text
+        check("Сверил квитанцию этого заказа" in log && "остановка записана" in log)
+        check("Допущено проб — 0" in log && "Полезно" in log)
+        window.field.text = "Не помогло"
+        window.send.doClick(0)
+        check("Учту оценку проверки «Кузница»" in window.log.text)
+        window.reset.doClick(0)
+        window.field.text = "Кузница снова зависла."
+        window.send.doClick(0)
+        check(window.send.isEnabled && "своей инициативе" !in window.log.text)
+    }
+    check(journal.lastReading().status == OrderJournal.Status.STOP)
+    check(Files.list(directory).use { it.count() } == 1L)
+}
+
+private fun checkStageButtons() = SwingUtilities.invokeAndWait {
+    val window = Window { error("Просмотр не читает журнал") }
+    val workspace = window.workspace
+    val rule = Formula.all(3).single { it.id == "ab*c+" }.withDiscount(Discount(0, 10, 1, 3, 4))
+    val view = BuildView(Stage.CHECK, listOf("цена", "штук", "доставка"), rule, repair = true)
+    workspace.showBuild(view)
+    fun buttons(root: Container): List<JButton> = root.components.flatMap {
+        when (it) {
+            is JButton -> listOf(it)
+            is Container -> buttons(it)
+            else -> emptyList()
+        }
+    }
+    fun click(text: String) = buttons(workspace).single { it.text == text }.doClick(0)
+    for (stage in Stage.entries) {
+        click(stage.ru)
+        check(buttons(workspace).any { it.text == "Объяснить" })
+        click(stage.ru)
+        check(buttons(workspace).none { it.text == "Объяснить" })
+    }
+    click("Формула")
+    click("Объяснить")
+    click("Свернуть")
+    for (section in listOf("Main", "Calculation", "Parts")) {
+        click(section)
+        check(workspace.source.text.startsWith("// kotlin/$section.kt"))
+        click("Python")
+        check(workspace.source.text.startsWith("# python/${section.lowercase()}.py"))
+        click("Kotlin")
+    }
+    for ((label, file) in listOf("цена" to "Main", "+" to "Parts", "−" to "Calculation", "Скидка" to "Calculation")) {
+        click(label)
+        check(workspace.source.text.startsWith("// kotlin/$file.kt"))
+    }
+    buttons(workspace).single { it.toolTipText == "Закрыть" }.doClick(0)
+    check(buttons(workspace).none { it.text == "Объяснить" } && workspace.view == view)
+}
+
 fun main(args: Array<String>) {
+    checkStageButtons()
+    checkWindowStop(java.nio.file.Path.of(args.single()))
+    checkDesktopInitiative(java.nio.file.Path.of(args.single()))
     checkThresholdQuestions()
     checkRanges()
     checkDiscountRules()

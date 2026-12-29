@@ -134,6 +134,25 @@ internal class OrderJournal(private val directory: Path) {
         private var source: Original? = null
         private var experiment: FormulaExperiment? = null
 
+        /** Only the completed non-model order. Never follow a folder or look up a newer receipt. */
+        fun audit(): Reading? {
+            val (final, expected) = synchronized(this) {
+                if (kind == Kind.FALCON || stage.event !in setOf("STOP", "DONE", "PUBLISHED")) return null
+                stage to prefix
+            }
+            // append replaces the byte array. Do not hold the ticket lock across disk I/O.
+            val outcome = try { read(id, expected).status } catch (_: Exception) { Status.UNKNOWN }
+            if (outcome.name != final.event)
+                return Reading("Не смог сверить квитанцию этого заказа. Не повторял запуск или запись.")
+            val event = when (outcome) {
+                Status.DONE -> "проверка завершена"
+                Status.PUBLISHED -> "выдача записана"
+                else -> "остановка записана"
+            }
+            val replay = if (final.reproduced) " Исходное расхождение воспроизведено." else ""
+            return Reading("Сверил квитанцию этого заказа — $event. Допущено проб — ${final.probes}.$replay", outcome)
+        }
+
         @Synchronized fun experimentReport() = checkNotNull(experiment).report
 
         @Synchronized fun verified(result: VerifiedCalculation, original: Original?, study: FormulaExperiment) {
@@ -229,6 +248,7 @@ internal class OrderJournal(private val directory: Path) {
     }
 
     fun describe(id: String): String = read(id).message
+    fun reading(id: String): Reading = read(id)
     // Same validation as the window. No paths, prompts, model output or launch authority.
     fun status(id: String): Status = try {
         read(id).status
@@ -236,10 +256,11 @@ internal class OrderJournal(private val directory: Path) {
         Status.UNKNOWN
     }
 
-    private fun read(id: String): Reading {
+    private fun read(id: String, expected: ByteArray? = null): Reading {
         val file = path(id)
         require(Files.isRegularFile(file, NOFOLLOW_LINKS))
         val bytes = Files.newInputStream(file, NOFOLLOW_LINKS).use { it.readNBytes(65537) }
+        require(expected == null || expected.contentEquals(bytes))
         val unknown = "Исход неизвестен. Повторно ничего не запускал."
         if (bytes.size !in 1..65536 || bytes.last() != 10.toByte()) return Reading("$id\n$unknown")
         return try {

@@ -71,7 +71,7 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
     private val study = WindowStudy()
     private val chain = ChainDialog()
     private val calculator = CalculatorDialogue()
-    private val save = JButton("Сохранить программу…").apply { isVisible = false }
+    private val save = JButton("Сохранить…").apply { isVisible = false }
     private var ready: VerifiedCalculation? = null
     private var original: Original? = null
     @Volatile private var generation = 0L
@@ -387,13 +387,20 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
         save.isEnabled = false
         status.text = title
         object : SwingWorker<T, Unit>() {
+            private var audit: OrderJournal.Reading? = null
+
             override fun doInBackground(): T {
-                if (approval == null) return run(worker).also { record(null) }
-                val book = try {
-                    alternativeFolder?.let { OrderJournal.selected(it, protectedFolder) } ?: journal()
-                } catch (e: Exception) { throw JournalFailure(e) }
-                return worker.recorded(book, approval) { run(worker) }.also { record(null) }
+                try {
+                    if (approval == null) return run(worker).also { record(null) }
+                    val book = try {
+                        alternativeFolder?.let { OrderJournal.selected(it, protectedFolder) } ?: journal()
+                    } catch (e: Exception) { throw JournalFailure(e) }
+                    return worker.recorded(book, approval) { run(worker) }.also { record(null) }
+                } finally {
+                    if (generation == observer) audit = worker.ticket?.audit()
+                }
             }
+
             override fun done() {
                 if (active !== worker) return
                 active = null
@@ -430,7 +437,7 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
                         OrderJournal.StopCause.EXPERIMENT.advice
                     else if (e.cause is OriginalMismatch && ready != null) {
                         "Проверенную копию оставил в этом окне. Восстанови исходную версию в прежней папке " +
-                            "и снова нажми «Сохранить программу…». Перед выдачей сверю оригинал. Расчёт повторять не буду."
+                            "и снова нажми «Сохранить…». Перед выдачей сверю оригинал. Расчёт повторять не буду."
                     } else if (e.cause is OriginalMismatch) OrderJournal.StopCause.SOURCE.advice
                     else if (e.cause is SeriesTimeout) OrderJournal.StopCause.LIMIT.advice
                     else if (title == "Сверяю квитанцию и исходники")
@@ -459,7 +466,10 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
                 val number = worker.ticket?.let { "\nНомер заказа — ${it.id}" }.orEmpty()
                 val warning = if (worker.journalWarning)
                     "\nНе смог дописать квитанцию. Проверь папку вручную." else ""
-                write("Александр", message + number + warning)
+                val reviewed = audit?.let { row ->
+                    "\n" + study.finishReceipt(WindowStudy.Reading(row.message, row.known))
+                }.orEmpty()
+                write("Александр", message + number + warning + reviewed)
                 updateModelButton()
                 save.isEnabled = true
                 status.text = prompt()
@@ -500,15 +510,10 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
                 byNumber || fromFolder)) {
             study.leaveTopic()
             val folder = if (fromFolder) chooseJournal(saveReceipt = false) ?: return else alternative
+            val id = if (byNumber) query.substringAfterLast(' ') else null
             work("Читаю квитанцию", {
-                try {
-                    val book = folder?.let { OrderJournal.selected(it) } ?: journal()
-                    if (byNumber)
-                        book.describe(query.substringAfterLast(' ')) else book.last()
-                } catch (_: Exception) {
-                    "Не смог прочитать квитанцию. Проверь номер и доступ к журналу. Ничего не запускал."
-                }
-            }) { it }
+                study.receipt(id) { folder?.let { OrderJournal.selected(it) } ?: journal() }
+            }, success = study::finishReceipt)
             return
         }
         if (idle && direction(text) == "review") {
@@ -543,7 +548,7 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
                     save.isVisible = true
                     "Совпали все примеры. Открытых — ${result.examples.size}, контрольных — ${result.controlCount}. " +
                         "\n" + checkNotNull(pendingTicket).experimentReport() + "\n" +
-                        "Нажми «Сохранить программу…» и выбери, где создать папку с калькулятором."
+                        "Нажми «Сохранить…» и выбери, где создать папку с калькулятором."
                 }
             }
             field.requestFocusInWindow()
@@ -741,7 +746,8 @@ private fun checkStudyWindow() {
             SwingUtilities.invokeAndWait { result = panel.log.text.substring(offset) }
             return result
         }
-        check("292" in turn("Исследуй себя"))
+        val self = turn("Исследуй себя")
+        check("292" in self && "584" in self)
         check("на связи" in turn("Ты на связи?"))
         check(reads.get() == 0)
         val initiative = turn("Кузница снова зависла.")
@@ -753,6 +759,26 @@ private fun checkStudyWindow() {
         val last = turn("Последний заказ")
         check(ticket.id in last && "Контроль не сошёлся" in last)
         check(reads.get() == 2 && java.nio.file.Files.list(directory).use { it.count() } == 1L)
+        check("Учту" in turn("Не помогло"))
+        SwingUtilities.invokeAndWait { panel.reset.doClick(0) }
+        check("не помогло (−1)" in turn("Проверь любопытство"))
+        turn("Кузница снова зависла.")
+        check(reads.get() == 2)
+        check(ticket.id in turn("Квитанция ${ticket.id}"))
+        check("Учту" in turn("Полезно"))
+        SwingUtilities.invokeAndWait { panel.reset.doClick(0) }
+        check("своей инициативе" in turn("Кузница зависла."))
+        check(reads.get() == 4)
+        val unfinished = book.begin(OrderJournal.Kind.CHAIN)
+        val pending = turn("Квитанция ${unfinished.id}")
+        check("неизвестен" in pending && "584" !in pending)
+        check("нет подтверждённого итога" in turn("Проверь любопытство"))
+        check("Учту" !in turn("Подтверждаю"))
+        val count = reads.get()
+        turn("Сделай калькулятор")
+        turn("Последний заказ")
+        turn("Отмена")
+        check(reads.get() == count)
     } finally {
         java.nio.file.Files.list(directory).use { files -> files.forEach { java.nio.file.Files.delete(it) } }
         java.nio.file.Files.delete(directory)
