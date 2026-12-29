@@ -72,6 +72,11 @@ def division(total, d, ctx):
 def evaluate(ctx, row):
     """Модель для планировщика. Все промежуточные значения входят в сверку."""
     validate(row)
+    return evaluated_input(ctx, row)
+
+
+def evaluated_input(ctx, row):
+    """Общая ветвь после единственной проверки формы входа."""
     if not ctx.contains(row):
         return Trace("outside")
     a, b, c, d = row
