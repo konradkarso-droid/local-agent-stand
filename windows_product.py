@@ -8,6 +8,8 @@ import zipfile
 
 import start
 
+WINDOW_SOURCES = ("OfflineCalculator.kt", "CalculationHistory.kt")
+
 
 def icon(path):
     # Original calculator glyph. 32-bit BGRA DIB, size 64 with an AND mask.
@@ -36,7 +38,7 @@ def compile_product(root, kotlin, env):
     home = str(kotlin)
     subprocess.run(["java", "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", str(kotlin / "lib/*"),
                     "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", home,
-                    "-d", jar, root / "CompiledRules.kt", start.ROOT / "OfflineCalculator.kt"],
+                    "-d", jar, root / "CompiledRules.kt", *(start.ROOT / name for name in WINDOW_SOURCES)],
                    check=True, env=env, timeout=240)
     shutil.copyfile(kotlin / "lib/kotlin-stdlib.jar", product / "kotlin-stdlib.jar")
     return jar
@@ -65,4 +67,5 @@ def bundle(root, jar, kotlin, env):
                 out.write(path, path.relative_to(image).as_posix())
     with zipfile.ZipFile(jar, "a") as out:
         out.write(template, "product.zip")
-        out.write(start.ROOT / "OfflineCalculator.kt", "OfflineCalculator.kt")
+        for name in WINDOW_SOURCES:
+            out.write(start.ROOT / name, name)

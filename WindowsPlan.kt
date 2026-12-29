@@ -169,7 +169,9 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
                     original = null
                     save.isVisible = false
                     "Калькулятор готов. Открой Calculator.exe в папке $directory. " +
-                        "Рядом находятся исходники в sources.zip и квитанция receipt.json."
+                        "Рядом находятся исходники в sources.zip и квитанция receipt.json. " +
+                        "Кнопка «Сохранить расчёт» добавляет запись в историю этой программы." +
+                        if (source != null) " У копии своя пустая история. Записи оригинала остались на месте." else ""
                 }
             }
         }

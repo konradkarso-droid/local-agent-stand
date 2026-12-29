@@ -33,6 +33,7 @@ def check_probes(root, kotlin, env, jars):
     subprocess.run(["java", "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", str(kotlin / "lib/*"),
                     "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", kotlin,
                     "-Xfriend-paths=" + str(core), "-cp", cp, "-d", probe,
+                    start.ROOT / "tests/HistoryProbe.kt",
                     start.ROOT / "tests/WindowsProbe.kt", start.ROOT / "tests/WindowsRevision.kt",
                     start.ROOT / "tests/WindowsSpectrum.kt",
                     start.ROOT / "communication/Receipt.kt", start.ROOT / "communication/OrderProbe.kt"],

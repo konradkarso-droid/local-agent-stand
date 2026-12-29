@@ -67,8 +67,17 @@ class Calculation(val base: String, val discount: Discount?) {
     }
 }
 
-/** Standalone product. Reads only the shipped calculation descriptor next to its JAR. */
-private class Product(val id: String, val names: List<String>) {
+/** Приложение хранит расчёты только по кнопке, рядом с собственным описанием. */
+class Product private constructor(val id: String, val names: List<String>, private val dir: Path) {
+    companion object {
+        fun read(dir: Path): Product {
+            val path = dir.resolve("calculation.txt")
+            require(Files.isRegularFile(path) && !Files.isSymbolicLink(path) && Files.size(path) in 1..512)
+            val lines = Files.readAllLines(path, Charsets.UTF_8)
+            return Product(lines.first(), lines.drop(1), dir)
+        }
+    }
+
     private val plan = Calculation.read(id, names.size)
     init {
         require(names.all { Regex("""[\p{L}][\p{L}0-9_]{0,23}""").matches(it) })
@@ -121,18 +130,119 @@ private class Product(val id: String, val names: List<String>) {
         }
         add(names.size + 2, 0, run, 2)
         add(names.size + 3, 0, answer, 2)
+        val history = CalculationHistory(dir, plan, names)
+        val save = JButton("Сохранить расчёт").apply { isEnabled = false }
+        val select = JComboBox<CalculationHistory.Row>().apply {
+            maximumRowCount = 8
+            prototypeDisplayValue = CalculationHistory.Row(java.time.LocalDateTime.now(), List(names.size) { -100 }, -100000000)
+        }
+        val restore = JButton("Открыть")
+        val repair = JToggleButton("Для ремонта")
+        val expected = JTextField(7).apply { name = "expected" }
+        val example = JTextField(17).apply {
+            name = "example"
+            isEditable = false
+            toolTipText = "Скопируйте строку в диалог ремонта Кузницы"
+        }
+        val correction = JPanel(BorderLayout(8, 0)).apply {
+            isOpaque = false
+            isVisible = false
+            add(label("Нужный итог", 14), BorderLayout.WEST)
+            add(expected, BorderLayout.CENTER)
+            add(example, BorderLayout.EAST)
+        }
+        fun refreshExample() {
+            val row = select.selectedItem as? CalculationHistory.Row
+            val n = expected.text.trim().toIntOrNull()
+            example.text = when {
+                row == null || n == null -> ""
+                row.result == n -> "Итог не изменился"
+                else -> row.inputs.joinToString(" ") + " = $n"
+            }
+        }
+        expected.document.addDocumentListener(object : javax.swing.event.DocumentListener {
+            override fun insertUpdate(e: javax.swing.event.DocumentEvent) = refreshExample()
+            override fun removeUpdate(e: javax.swing.event.DocumentEvent) = refreshExample()
+            override fun changedUpdate(e: javax.swing.event.DocumentEvent) = refreshExample()
+        })
+        select.addActionListener { expected.text = "" }
+        repair.addActionListener {
+            expected.text = ""
+            correction.isVisible = repair.isSelected
+            SwingUtilities.getWindowAncestor(panel)?.pack()
+            if (repair.isSelected) expected.requestFocusInWindow()
+        }
+        val note = label("", 14)
+        val actions = JPanel(BorderLayout(8, 0)).apply {
+            isOpaque = false
+            add(save, BorderLayout.WEST)
+            add(note, BorderLayout.CENTER)
+        }
+        val saved = JPanel(BorderLayout(8, 0)).apply {
+            isOpaque = false
+            add(select, BorderLayout.CENTER)
+            add(restore, BorderLayout.WEST)
+            add(repair, BorderLayout.EAST)
+        }
+        add(names.size + 4, 0, actions, 2)
+        add(names.size + 5, 0, saved, 2)
+        add(names.size + 6, 0, correction, 2)
+        fun showRows(rows: List<CalculationHistory.Row>) {
+            expected.text = ""
+            repair.isEnabled = rows.isNotEmpty()
+            select.model = DefaultComboBoxModel(rows.asReversed().toTypedArray())
+            select.isEnabled = rows.isNotEmpty()
+            restore.isEnabled = rows.isNotEmpty()
+            note.text = if (rows.isEmpty()) "История пока пуста" else "В истории · ${rows.size}"
+        }
+        var available = true
+        try {
+            showRows(history.read())
+        } catch (_: Exception) {
+            available = false
+            showRows(emptyList())
+            note.text = "История недоступна. Проверьте calculations.tsv"
+        }
+        var current: List<Int>? = null
+        fun reset() {
+            current = null
+            save.isEnabled = false
+            answer.text = "Результат   —"
+        }
         run.addActionListener {
+            reset()
             val x = fields.map { it.text.trim().toIntOrNull() }
             val bad = x.indexOfFirst { it == null || it !in -100..100 }
             if (bad >= 0) {
                 answer.text = "Проверьте поле № ${bad + 1}"
                 fields[bad].requestFocusInWindow()
-            } else answer.text = "Результат   ${plan.run(x.filterNotNull())}"
+            } else {
+                val values = x.filterNotNull()
+                answer.text = "Результат   ${plan.run(values)}"
+                current = values
+                save.isEnabled = available
+            }
+        }
+        save.addActionListener {
+            val inputs = current ?: return@addActionListener
+            try {
+                showRows(history.save(inputs))
+                save.isEnabled = false
+            } catch (_: CalculationHistory.Full) {
+                note.text = "Нет места. Скопируйте и уберите calculations.tsv"
+            } catch (_: Exception) {
+                note.text = "Не сохранено. Проверьте папку и историю"
+            }
+        }
+        restore.addActionListener {
+            val row = select.selectedItem as? CalculationHistory.Row ?: return@addActionListener
+            fields.zip(row.inputs).forEach { (field, n) -> field.text = n.toString() }
+            answer.text = "Результат   ${plan.run(row.inputs)}"
         }
         fields.forEach { field ->
             field.addActionListener { run.doClick() }
             field.document.addDocumentListener(object : javax.swing.event.DocumentListener {
-                override fun insertUpdate(e: javax.swing.event.DocumentEvent) { answer.text = "Результат   —" }
+                override fun insertUpdate(e: javax.swing.event.DocumentEvent) = reset()
                 override fun removeUpdate(e: javax.swing.event.DocumentEvent) = insertUpdate(e)
                 override fun changedUpdate(e: javax.swing.event.DocumentEvent) = insertUpdate(e)
             })
@@ -150,10 +260,7 @@ fun main(args: Array<String>) {
     try {
         require(test || args.isEmpty())
         val dir = Path.of(Product::class.java.protectionDomain.codeSource.location.toURI()).toRealPath().parent
-        val path = dir.resolve("calculation.txt")
-        require(Files.isRegularFile(path) && !Files.isSymbolicLink(path) && Files.size(path) in 1..512)
-        val lines = Files.readAllLines(path, Charsets.UTF_8)
-        val app = Product(lines.first(), lines.drop(1))
+        val app = Product.read(dir)
         SwingUtilities.invokeAndWait {
             val panel = app.window()
             if (test) {

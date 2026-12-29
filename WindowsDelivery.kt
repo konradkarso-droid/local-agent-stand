@@ -24,7 +24,7 @@ internal object Delivery {
         return HexFormat.of().formatHex(hash.digest())
     }
 
-    fun files(verified: VerifiedCalculation, key: String): Map<String, String> {
+    fun files(verified: VerifiedCalculation, key: String, legacyWindow: Boolean = false): Map<String, String> {
         val f = verified.formula
         val files = f.files().toMutableMap()
         files["examples.txt"] = verified.examples.joinToString("\n") { it.line() } + "\n"
@@ -36,13 +36,16 @@ internal object Delivery {
             .put("checked", "compiled-kotlin+isolated-calc1")
         verified.parent?.let { receipt.put("parent", it) }
         files["receipt.json"] = receipt.toString(2)
-        files["OfflineCalculator.kt"] = checkNotNull(javaClass.getResourceAsStream("/OfflineCalculator.kt"))
+        fun source(name: String) = checkNotNull(javaClass.getResourceAsStream("/$name"))
             .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        files["OfflineCalculator.kt"] = source("OfflineCalculator.kt")
+        if (!legacyWindow) files["CalculationHistory.kt"] = source("CalculationHistory.kt")
         val params = (0..f.plan.rule.length / 2).joinToString(", ") { "x[$it]" }
         files["CompiledRule.kt"] = "package com.uroboros.calculator\n\n" +
             files.getValue("kotlin/Parts.kt") + files.getValue("kotlin/Calculation.kt") +
             "fun calculate(id: String, x: List<Int>): Int {\n" +
             "    require(id == \"${f.plan.rule}\")\n    return calculate($params)\n}\n"
+        val window = if (legacyWindow) "OfflineCalculator.kt" else "OfflineCalculator.kt CalculationHistory.kt"
         files["README.txt"] = """
             Калькулятор · $key
             ${f.format(verified.labels)}
@@ -54,9 +57,12 @@ internal object Delivery {
             kotlinc kotlin/Main.kt kotlin/Parts.kt kotlin/Calculation.kt -include-runtime -d calc.jar
             java -jar calc.jar ${verified.examples.first().inputs.joinToString(" ")}
             Для окна оставьте calculation.txt рядом с window.jar.
-            kotlinc OfflineCalculator.kt CompiledRule.kt -include-runtime -d window.jar
+            kotlinc $window CompiledRule.kt -include-runtime -d window.jar
             java -jar window.jar
         """.trimIndent()
+        if (!legacyWindow) files["README.txt"] = files.getValue("README.txt") +
+            "\nПо кнопке «Сохранить расчёт» история записывается рядом с calculation.txt в calculations.tsv." +
+            "\nВ истории могут быть личные данные. В архив исходников и в исправленную копию они не входят."
         return files
     }
 

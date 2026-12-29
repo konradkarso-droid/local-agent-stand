@@ -110,7 +110,9 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         phase = Phase.ERROR
         return Reply("Сверил программу ${snapshot.revision.take(12)}. По сохранённой формуле " +
             "${snapshot.state.formula.format(names)}. На каких входах она ошибается? " +
-            "Введи ${names.joinToString(" ")} и ожидаемый ответ через =.")
+            "Введи ${names.joinToString(" ")} и ожидаемый ответ через =. " +
+            "Если в калькуляторе есть история, выбери расчёт и нажми «Для ремонта». " +
+            "Укажи нужный итог и скопируй сюда получившуюся строку.")
     }
 
     fun clear() {
