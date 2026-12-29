@@ -78,7 +78,7 @@ private class HistoryWindow(dir: Path) {
 private fun dataDir(folder: Path) =
     if (Files.isDirectory(folder.resolve("app"))) folder.resolve("app") else folder.resolve("lib/app")
 
-internal fun saveOriginalRow(original: Original): ByteArray {
+internal fun saveOriginalRow(original: Original): Pair<ByteArray, String> {
     val dir = dataDir(original.folder)
     lateinit var example: String
     SwingUtilities.invokeAndWait {
@@ -86,12 +86,7 @@ internal fun saveOriginalRow(original: Original): ByteArray {
         window.write(19)
         example = window.correction()
     }
-    val chat = CalculatorDialogue()
-    chat.repair(original)
-    check("раньше было 19" in checkNotNull(chat.receive(example)).text)
-    check(chat.receive("Подтверждаю")!!.permit == null)
-    check(chat.receive("Отмена")!!.permit == null)
-    return Files.readAllBytes(dir.resolve("calculations.tsv"))
+    return Files.readAllBytes(dir.resolve("calculations.tsv")) to example
 }
 
 internal fun checkHistory(original: Path, copy: Path, before: ByteArray) {
