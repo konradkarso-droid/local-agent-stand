@@ -200,7 +200,13 @@ internal class OrderJournal(private val directory: Path) {
         }
     }
 
-    data class Reading(val message: String, val known: Boolean = false)
+    enum class Status(val terminal: Boolean) {
+        UNKNOWN(false), VERIFIED(false), HELD(false), PUBLISHED(true), DONE(true), STOP(true), CANCEL(true)
+    }
+
+    data class Reading(val message: String, val status: Status = Status.UNKNOWN) {
+        val known get() = status.terminal
+    }
     fun last(): String = lastReading().message
     fun lastReading(): Reading {
         if (Files.notExists(directory, NOFOLLOW_LINKS)) return Reading("Здесь ещё нет квитанций.")
@@ -216,6 +222,13 @@ internal class OrderJournal(private val directory: Path) {
     }
 
     fun describe(id: String): String = read(id).message
+    // Same validation as the window. No paths, prompts, model output or launch authority.
+    fun status(id: String): Status = try {
+        read(id).status
+    } catch (_: Exception) {
+        Status.UNKNOWN
+    }
+
     private fun read(id: String): Reading {
         val file = path(id)
         require(Files.isRegularFile(file, NOFOLLOW_LINKS))
@@ -291,7 +304,7 @@ internal class OrderJournal(private val directory: Path) {
             }
             Reading("${kind.title} · $id\n$result\nДопущено проб — ${stage.probes}, " +
                 "прошло ${rows.last().getLong("ms")} мс. Вызовов модели — $calls.",
-                stage.event in setOf("PUBLISHED", "DONE", "STOP", "CANCEL"))
+                Status.values().firstOrNull { it.name == stage.event } ?: Status.UNKNOWN)
         } catch (_: Exception) {
             Reading("$id\n$unknown")
         }
@@ -317,10 +330,11 @@ internal fun checkJournal() {
         check("Допущена проверка копии" in book.describe(t.id))
         check(runCatching { t.append("RUN") }.isFailure)
         t.append("VERIFIED")
-        check("не подтверждена" in book.describe(t.id))
+        check("не подтверждена" in book.describe(t.id) && book.status(t.id) == OrderJournal.Status.VERIFIED)
         t.append("SAVING", directory)
-        check("неизвестен" in book.describe(t.id))
+        check("неизвестен" in book.describe(t.id) && book.status(t.id) == OrderJournal.Status.UNKNOWN)
         t.append("PUBLISHED")
+        check(book.status(t.id) == OrderJournal.Status.PUBLISHED)
         check("выдана" in book.describe(t.id) && book.lastReading().known)
         // Старую квитанцию читаем, но не приписываем ей отдельное свидетельство воспроизведения.
         val path = directory.resolve("${t.id}.jsonl")
@@ -339,10 +353,10 @@ internal fun checkJournal() {
         check(runCatching { book.describe("../other") }.isFailure)
         val second = book.begin(OrderJournal.Kind.CHAIN)
         second.append("CANCEL")
-        check("отменён" in book.describe(second.id))
+        check("отменён" in book.describe(second.id) && book.status(second.id) == OrderJournal.Status.CANCEL)
         val broken = directory.resolve("${second.id}.jsonl")
         Files.writeString(broken, "{", APPEND)
-        check("неизвестен" in book.describe(second.id))
+        check("неизвестен" in book.describe(second.id) && book.status(second.id) == OrderJournal.Status.UNKNOWN)
         val stopped = book.begin(OrderJournal.Kind.CREATE)
         stopped.append("RUN")
         stopped.append("STOP")
