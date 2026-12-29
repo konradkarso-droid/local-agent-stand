@@ -1,5 +1,7 @@
 package com.uroboros.will.tasks
 
+import com.uroboros.calculator.Calculation
+import com.uroboros.calculator.Discount
 import com.uroboros.calculator.calculate
 
 /** Только испытание. Источник подсказывает форму расчёта, но не даёт
@@ -136,7 +138,33 @@ private fun verify(n: Int, previous: String) {
     }
 }
 
+private fun checkDiscountRules() {
+    val base = Formula.all(3)
+    for (first in 0..2) for (second in 0..2) {
+        if (first == second) continue
+        val d = Discount(first, -99, second, 100, 100)
+        val rules = CalculatorBoards.start(3, emptyList(), d).rules
+        check(rules.size == 26)
+        for ((plain, rule) in base.zip(rules)) {
+            val saved = Calculation.read(rule.plan.descriptor, 3)
+            for (a in -100..-99) for (b in 99..100) {
+                val x = mutableListOf(7, 7, 7)
+                x[first] = a
+                x[second] = b
+                val expected = plain.value(x) - (if (a == -99 && b == 100) 100 else 0)
+                check(saved.run(x) == expected && rule.agrees(Example(x, expected)))
+                check(!rule.agrees(Example(x, Int.MAX_VALUE)))
+            }
+        }
+    }
+    for (bad in listOf("0,1,0,2,4", "0,1,3,2,4", "0,1,2,-100,4", "0,1,2,3,101", "0,1,2,3,4|5")) {
+        check(runCatching { Calculation.read("ab*c+|$bad", 3) }.isFailure)
+    }
+    check(runCatching { Calculation.read("ab*c+d-|0,1,2,3,4", 4) }.isFailure)
+}
+
 fun main(args: Array<String>) {
+    checkDiscountRules()
     checkRevisionChange(java.nio.file.Path.of(args.single()))
     verify(3, "ab+c-")
     verify(4, "ab*c*d+")

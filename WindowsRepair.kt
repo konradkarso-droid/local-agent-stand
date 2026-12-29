@@ -1,5 +1,6 @@
 package com.uroboros.will.tasks
 
+import com.uroboros.calculator.Calculation
 import org.json.JSONObject
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -55,8 +56,10 @@ internal class Original private constructor(
             val count = proof.getInt("control")
             require(examples.size in 1..15 && count in 1..16-examples.size &&
                 examples.distinctBy { it.inputs }.size == examples.size)
-            val formula = Formula.all(names.size).single { f -> examples.all(f::agrees) }
-            require(lines.first() == formula.id)
+            val saved = Calculation.read(lines.first(), names.size)
+            if (saved.discount != null) require(count == 4)
+            val formula = CalculatorBoards.start(names.size, examples, saved.discount).rules.single()
+            require(lines.first() == formula.plan.descriptor)
             val parent = if (proof.has("parent")) proof.getString("parent") else null
             require(parent == null || parent.matches(Regex("[a-f0-9]{64}")))
             val verified = VerifiedCalculation(names, formula, examples, count, parent)
@@ -66,11 +69,12 @@ internal class Original private constructor(
                 when (key) {
                     "receipt.json" -> JSONObject(value).similar(proof)
                     "OfflineCalculator.kt" -> {
-                        // Also accept the original window shipped before the repaired-EXE self-test.
+                        // Pre-discount products have two known source revisions.
                         val window = data.getValue(key).replace("\r\n", "\n")
-                        window == value.replace("\r\n", "\n") || java.util.HexFormat.of().formatHex(
+                        window == value.replace("\r\n", "\n") || (saved.discount == null && java.util.HexFormat.of().formatHex(
                             MessageDigest.getInstance("SHA-256").digest(window.toByteArray())
-                        ) == "8d4935c658f52fd30c5c8aeb4a804cde46cf2972ef635b81171f7eba8dc6b182"
+                        ) in setOf("8d4935c658f52fd30c5c8aeb4a804cde46cf2972ef635b81171f7eba8dc6b182",
+                            "ef1a0e0363fb3d4941bdd37d7b2ee3a6008cb061924064dcbf787b04f8080978"))
                     }
                     else -> value == data[key]
                 }
@@ -84,12 +88,12 @@ internal class Reproduce(val original: Original, val failure: Example) : WindowO
     override val component = "WindowsCalculatorOriginal"
     private val formula = original.state.formula
     override fun wire(): String {
-        val x = failure.inputs.joinToString(",", "[", "]")
-        return """["CALC1","${formula.id}",[$x]]"""
+        val x = formula.plan.inputs(failure.inputs).joinToString(",", "[", "]")
+        return """["CALC1","${formula.plan.rule}",[$x]]"""
     }
 
     override fun checked(reply: String): Boolean {
-        val old = com.uroboros.calculator.calculate(formula.id, failure.inputs)
+        val old = formula.plan.run(failure.inputs)
         check(old == formula.value(failure.inputs) && old != failure.expected && reply == "CALC1 $old")
         return true
     }
