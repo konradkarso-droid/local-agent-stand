@@ -802,7 +802,7 @@ fun main(args: Array<String>) {
             val folder = Delivery.save(result, parent, ChainProcess(continuation = worker.ticket))
             check("выдана" in book.describe(key) && folder.toString() in book.describe(key))
             checkRepair(folder, parent, book)
-            val discount = sampleDiscount()
+            val discount = sampleInferredDiscount()
             val runner = ChainProcess()
             val checked = runner.recorded(book, discount) { CalculatorRun(discount).execute(runner) }
             val target = java.nio.file.Files.createDirectory(parent.resolve("discount"))
