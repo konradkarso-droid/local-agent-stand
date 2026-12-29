@@ -163,7 +163,62 @@ private fun checkDiscountRules() {
     check(runCatching { Calculation.read("ab*c+d-|0,1,2,3,4", 4) }.isFailure)
 }
 
+private fun checkThresholdQuestions() {
+    val names = listOf("цена", "количество", "доставка")
+    fun bounds(a: String, b: String) = checkNotNull(DiscountTerms.parse(
+        "скидка 4 если цена ≥ $a и количество >= $b", names))
+    val both = bounds("?", "?")
+    fun row(n: Int) = Example(listOf(n, n, 5), n * n + 5 - 4)
+    check(both.possible(listOf(Example(listOf(-100, -100, -100), -300))).size == 40000)
+    check(both.possible(listOf(Example(listOf(0, 0, 0), 0))).size == 30000)
+    check(both.possible(listOf(row(1).copy(expected = Int.MAX_VALUE))).size == 0)
+    check(both.possible(listOf(row(-99))).single() == Discount(0, -99, 1, -99, 4))
+    val choices = both.possible(listOf(row(-97)))
+    check(choices.size == 9 && choices.question == DiscountChoices.Question(-98, -98))
+    check(choices.answer(true).size == 4 && choices.answer(false).size == 5)
+    check(bounds("-98", "?").possible(listOf(row(-97))).size == 3)
+    check(bounds("?", "-96").possible(listOf(row(-97))).size == 0)
+    val reversed = checkNotNull(DiscountTerms.parse("скидка 4 если доставка >= ? и цена >= 10", names))
+    check(reversed.possible(listOf(Example(listOf(12, 3, 100), 132),
+        Example(listOf(12, 3, 99), 135))).single() == Discount(2, 100, 0, 10, 4))
+    val chat = CalculatorDialogue()
+    fun say(line: String) = checkNotNull(chat.receive(line)).also { check(it.permit == null) }.text
+    say("Сделай калькулятор")
+    say("цена количество доставка; скидка 4 если цена >= ? и количество >= 3")
+    say("0 0 0 = 0")
+    check("пар порогов" in say(""))
+    say("отмена")
+    check(!chat.active)
+
+    // Исправленный пример снимает прежний выбор. В первом примере скидка
+    // при нулевой цене невозможна. Во втором она уже действует.
+    say("Сделай калькулятор")
+    say("цена количество доставка; скидка 4 если цена >= ? и количество >= 0")
+    say("0 0 0 = 0")
+    check("пар порогов — 100" in say(""))
+    var reply = say("да")
+    while ("пар порогов" in reply) reply = say("да")
+    check("Осталось формул" in reply)
+    say("Исправить 1")
+    check("исключает все варианты" in say("42"))
+    check("пар порогов — 100" in say("-4"))
+    say("отмена")
+
+    val order = sampleInferredDiscount()
+    val payload = order.consume()
+    check(payload == """["CALC1","ab*c+d-",[[12,3,5,4],[9,3,7,0],[12,2,6,0],[9,2,0,0],[9,3,0,0],[10,2,0,0],[10,3,0,4]]]""")
+    check(runCatching { order.consume() }.isFailure)
+    val answer = "CALC1 37 34 30 18 27 20 26"
+    check(order.order.checked(answer).controlCount == 4)
+    for (i in 0..3) {
+        val wrong = sampleInferredDiscount(i)
+        check(wrong.order.wire() == payload)
+        check(runCatching { wrong.order.checked(answer) }.exceptionOrNull() is ControlMismatch)
+    }
+}
+
 fun main(args: Array<String>) {
+    checkThresholdQuestions()
     checkDiscountRules()
     checkRevisionChange(java.nio.file.Path.of(args.single()))
     verify(3, "ab+c-")

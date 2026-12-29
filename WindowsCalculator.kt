@@ -3,18 +3,6 @@ package com.uroboros.will.tasks
 import com.uroboros.calculator.Discount
 import java.util.concurrent.TimeUnit
 
-private val discountSyntax = Regex(
-    """скидка\s+([0-9]{1,3})\s+если\s+([\p{L}0-9_]+)\s*(?:>=|≥)\s*(-?[0-9]{1,3})\s+и\s+([\p{L}0-9_]+)\s*(?:>=|≥)\s*(-?[0-9]{1,3})""", RegexOption.IGNORE_CASE)
-
-private fun parseDiscount(text: String, names: List<String>): Discount? {
-    val match = discountSyntax.matchEntire(text.trim()) ?: return null
-    val (amount, first, lower, second, other) = match.destructured
-    fun index(name: String) = names.indexOfFirst { it.equals(name, ignoreCase = true) }
-    return try {
-        Discount(index(first), lower.toInt(), index(second), other.toInt(), amount.toInt())
-    } catch (_: IllegalArgumentException) { null }
-}
-
 /** Leave the third input constant. All four neighbours must be new to the search. */
 private fun Discount.corners(open: List<Example>): List<List<Int>> {
     val free = 3 - first - second
@@ -79,11 +67,13 @@ internal data class VerifiedCalculation(
 internal val namePattern = Regex("""[\p{L}][\p{L}0-9_]{0,23}""")
 
 internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTime) {
-    private enum class Phase { IDLE, NAMES, OPEN, QUESTION, EDIT, CONTROL, BOUNDARY, CONFIRM, ERROR, CONFLICT }
+    private enum class Phase { IDLE, NAMES, OPEN, TERMS, QUESTION, EDIT, CONTROL, BOUNDARY, CONFIRM, ERROR, CONFLICT }
     private var phase = Phase.IDLE
     private var names = emptyList<String>()
     private var discount: Discount? = null
-    private val openLimit get() = if (discount == null) 15 else 12
+    private var missing: DiscountTerms? = null
+    private var thresholdChoices: DiscountChoices? = null
+    private val openLimit get() = if (discount == null && missing == null) 15 else 12
     private var corners = emptyList<List<Int>>()
     private val examples = mutableListOf<Example>()
     private val controls = mutableListOf<Example>()
@@ -127,6 +117,8 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         phase = Phase.IDLE
         names = emptyList()
         discount = null
+        missing = null
+        thresholdChoices = null
         corners = emptyList()
         source = null
         failure = null
@@ -148,11 +140,20 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             if (direction(text) != "program") return null
             phase = Phase.NAMES
             return Reply("Какие величины участвуют? Назови три или четыре через пробел. Например, цена количество доставка скидка. " +
-                "Если скидку нужно вычислять, напиши, например, «цена количество доставка; скидка 4 если цена >= 10 и количество >= 3».")
+                "Если скидку нужно вычислять, напиши, например, «цена количество доставка; скидка 4 если цена >= 10 и количество >= 3». Вместо неизвестного порога поставь знак вопроса.")
         }
-        if (text.lowercase().trimEnd('.', '!') in setOf("отмена", "отмени", "нет", "стоп", "не надо"))
+        val word = text.lowercase().trimEnd('.', '!')
+        if (word in setOf("отмена", "отмени", "стоп", "не надо") || (word == "нет" && phase != Phase.TERMS))
             return stop("Заказ отменён. Ничего не запускал.")
         if (text.length > 1600 || text.any { it.isISOControl() }) return stop("План снят. Нужна одна реплика.")
+        if (phase == Phase.TERMS) {
+            val current = checkNotNull(thresholdChoices)
+            return clarify(when (word) {
+                "да", "нет" -> current.answer(word == "да")
+                "назад" -> current.previous ?: current
+                else -> current
+            })
+        }
         if (phase == Phase.ERROR) {
             val row = Example.parse(text, names.size) ?: return Reply("Дай пример с целыми входами и ожидаемым ответом через =.")
             val actual = checkNotNull(source).state.formula.value(row.inputs)
@@ -190,13 +191,15 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
                 return Reply("Нужны три или четыре разных коротких названия без пробелов.")
             if (';' in text) {
                 if (labels.size != 3) return Reply("Для вычисляемой скидки нужны три величины до знака «;».")
-                discount = parseDiscount(text.substringAfter(';'), labels)
+                val terms = DiscountTerms.parse(text.substringAfter(';'), labels)
                     ?: return Reply("Повтори названия и условие. Например, «цена количество доставка; скидка 4 если цена >= 10 и количество >= 3». " +
-                        "Используй две разные величины, пороги от −99 до 100 и скидку от 1 до 100.")
+                        "Используй две разные величины, пороги от −99 до 100 или ? и скидку от 1 до 100.")
+                discount = terms.fixed
+                if (discount == null) missing = terms
             }
             names = labels
             phase = Phase.OPEN
-            if (discount != null) return Reply("Дай примеры в порядке ${names.joinToString(", ")}. " +
+            if (discount != null || missing != null) return Reply("Дай примеры в порядке ${names.joinToString(", ")}. " +
                 "Целые входы от −100 до 100. После знака = укажи итог с учётом скидки. " +
                 "По одному на строку, затем пустая строка. Четыре места оставлю для контроля порогов.")
             val example = if (labels.size == 3) "12 3 5 = 41" else "12 3 5 2 = 39"
@@ -263,15 +266,39 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         val rows = if (open) examples else controls
         if (text.isEmpty() || text.lowercase() == "готово") {
             if (rows.isEmpty()) return Reply("Нужен хотя бы один пример в этой группе.")
-            return if (open) search() else plan()
+            return if (open) finishOpen() else plan()
         }
         val row = Example.parse(text, names.size)
             ?: return Reply("Нужны ${names.size} целых входа от −100 до 100, знак = и целый ответ.")
         if ((examples + controls).any { it.inputs == row.inputs })
             return Reply("Такие входы уже были. Дай другой пример или отмени заказ.")
         rows.add(row)
-        if (examples.size + controls.size == if (open) openLimit else 16) return if (open) search() else plan()
+        if (examples.size + controls.size == if (open) openLimit else 16) return if (open) finishOpen() else plan()
         return Reply("Принял. Ещё пример или пустая строка для продолжения.")
+    }
+
+    private fun finishOpen(): Reply {
+        val terms = missing ?: return search()
+        val initial = terms.possible(examples)
+        if (initial.size == 0) return stop("Ни одна пара порогов и формула не согласуются с примерами. Проверь исходные данные.")
+        return clarify(initial)
+    }
+
+    private fun clarify(options: DiscountChoices): Reply {
+        if (options.size == 1) {
+            val d = options.single()
+            discount = d
+            thresholdChoices = null
+            val next = search()
+            if (!active) return next
+            return next.copy(text = "По этим данным скидка действует, если " +
+                "${names[d.first]} ≥ ${d.lower} и ${names[d.second]} ≥ ${d.other}. " + next.text)
+        }
+        phase = Phase.TERMS
+        thresholdChoices = options
+        val prompt = options.question.prompt(names[options.terms.first], names[options.terms.second])
+        val back = if (options.previous == null) "" else " «Назад» вернёт к предыдущему вопросу."
+        return Reply("Осталось пар порогов — ${options.size}. $prompt Ответь «да» или «нет».$back Для остановки напиши «Отмена».")
     }
 
     private val correction = Regex("""(?:исправь|исправить|измени|изменить)(?: пример| строку)?\s+№?([0-9]+)""")
@@ -313,6 +340,19 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         val revised = examples.take(keep).toMutableList().apply { set(editing, replacement) }
         if (revised.distinctBy { it.inputs }.size != revised.size)
             return Reply("Такие входы уже есть. Исправь строку или напиши «Назад».")
+        // Если изменилось основание выбора порогов, пересматриваем зависимые вопросы.
+        val terms = missing
+        if (initial && terms != null) {
+            val options = terms.possible(revised)
+            if (options.size == 0) return Reply("Эта правка исключает все варианты. Примеры сохранил. Попробуй ещё раз или напиши «Назад».")
+            examples.clear()
+            examples.addAll(revised)
+            editing = -1
+            discount = null
+            boards = null
+            question = emptyList()
+            return clarify(options)
+        }
         val next = if (initial) CalculatorBoards.start(names.size, revised, discount)
             else current.before(editing).answer(replacement)
         if (next.rules.isEmpty()) return Reply("Эта правка исключает все варианты. Примеры сохранил. Попробуй ещё раз или напиши «Назад».")
@@ -385,6 +425,29 @@ internal fun sampleDiscount(wrong: Int = -1): ConfirmedOrder<VerifiedCalculation
         if (i < 3) check("Контроль ${i + 2} из 4" in reply)
     }
     check("цена ≥ 10 и количество ≥ 3" in reply && "контрольных — 4" in reply)
+    return checkNotNull(chat.receive("Подтверждаю")?.permit)
+}
+
+internal fun sampleInferredDiscount(wrong: Int = -1): ConfirmedOrder<VerifiedCalculation> {
+    val chat = CalculatorDialogue()
+    fun say(line: String) = checkNotNull(chat.receive(line)).also { check(it.permit == null && it.before == null) }.text
+    say("Сделай калькулятор")
+    say("цена количество доставка; скидка 4 если цена >= ? и количество >= ?")
+    say("12 3 5 = 37")
+    say("9 3 7 = 34")
+    say("12 2 6 = 30")
+    val first = say("")
+    check("пар порогов — 3" in first && "цена = 10" in first)
+    check(say("Подтверждаю") == first && say("10") == first)
+    check("пар порогов — 2" in say("нет"))
+    check(say("назад") == first)
+    val terms = say("да")
+    check("цена ≥ 10 и количество ≥ 3" in terms && "Контроль 1 из 4" in terms)
+    check("Контроль 1 из 4" in say("Подтверждаю"))
+    for ((i, answer) in listOf(18, 27, 20, 26).withIndex()) {
+        val reply = say((if (i == wrong) answer + 1 else answer).toString())
+        check(if (i == 3) "План калькулятора" in reply else "Контроль ${i + 2} из 4" in reply)
+    }
     return checkNotNull(chat.receive("Подтверждаю")?.permit)
 }
 

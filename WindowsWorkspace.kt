@@ -261,6 +261,7 @@ internal class Workspace(val skin: Skin, val log: JTextPane) : JPanel(BorderLayo
             }
             BuildView.State.WAIT -> when {
                 v.stage == Stage.SAVE -> t("Проверено · выберите папку", "Verified · choose a folder")
+                v.reason == "TERMS" -> t("Уточняем условия скидки", "Clarifying discount conditions")
                 v.reason == "BOUNDARY" -> t("Проверяем границы скидки", "Checking discount thresholds")
                 v.reason == "CONTROL" -> t("Жду контрольный пример", "Waiting for a test case")
                 v.reason == "CONFIRM" -> t("Жду подтверждения", "Awaiting confirmation")
