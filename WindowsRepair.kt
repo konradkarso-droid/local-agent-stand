@@ -69,12 +69,17 @@ internal class Original private constructor(
                 when (key) {
                     "receipt.json" -> JSONObject(value).similar(proof)
                     "OfflineCalculator.kt" -> {
-                        // Pre-discount products have two known source revisions.
+                        // Older windows can only represent the conditions they originally supported.
                         val window = data.getValue(key).replace("\r\n", "\n")
-                        window == value.replace("\r\n", "\n") || (saved.discount == null && java.util.HexFormat.of().formatHex(
-                            MessageDigest.getInstance("SHA-256").digest(window.toByteArray())
-                        ) in setOf("8d4935c658f52fd30c5c8aeb4a804cde46cf2972ef635b81171f7eba8dc6b182",
-                            "ef1a0e0363fb3d4941bdd37d7b2ee3a6008cb061924064dcbf787b04f8080978"))
+                        if (window == value.replace("\r\n", "\n")) true
+                        else when (java.util.HexFormat.of().formatHex(
+                            MessageDigest.getInstance("SHA-256").digest(window.toByteArray()))) {
+                            "8d4935c658f52fd30c5c8aeb4a804cde46cf2972ef635b81171f7eba8dc6b182",
+                            "ef1a0e0363fb3d4941bdd37d7b2ee3a6008cb061924064dcbf787b04f8080978" -> saved.discount == null
+                            "e7c6813155a0065e0483a0ce9d0ad7386474e3d3de8ca848161ce51b51e2d726" ->
+                                saved.discount?.let { !it.first.maximum && !it.second.maximum } ?: true
+                            else -> false
+                        }
                     }
                     else -> value == data[key]
                 }
