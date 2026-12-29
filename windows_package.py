@@ -216,8 +216,10 @@ def build(offline=None, *, check_only=False):
             copy_dir.rename(fixed)
             subprocess.run([fixed / "Calculator.exe", "--check-repair"], cwd=fixed, check=True, timeout=60)
             subprocess.run([moved / "Calculator.exe", "--check"], cwd=moved, check=True, timeout=60)
-            (conditional,) = (proof / "discount").glob("Calculator-*")
-            subprocess.run([conditional / "Calculator.exe", "--check-discount"], cwd=conditional, check=True, timeout=60)
+            for name in ("discount", "range"):
+                (conditional,) = (proof / name).glob("Calculator-*")
+                subprocess.run([conditional / "Calculator.exe", "--check-" + name], cwd=conditional,
+                               check=True, timeout=60)
         target = start.STATE / "Alexander"
         if target.exists() or target.is_symlink():
             raise FileExistsError(target)
