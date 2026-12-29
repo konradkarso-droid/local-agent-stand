@@ -1,10 +1,47 @@
-"""R38. Один неверный ответ среди правдоподобных. Эквивалентные контрольные входы."""
+"""R38. Диагностика на симметричных входах и отдельная проверка происхождения."""
 from collections import Counter
+from collections.abc import Callable
+from ctypes import c_int32, c_int64
+from dataclasses import dataclass
+from fractions import Fraction
+from math import floor
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from construction.research import number_context as nc, number_questions as nq, r21, r35, r37, r38
+from construction.research.review_edits import known
+
+
+@dataclass(frozen=True)
+class Source:
+    read: Callable
+    origins: frozenset
+
+
+@dataclass(frozen=True)
+class Observation:
+    source: Source
+    rows: tuple
+
+
+def rational(model, point):
+    """Отдельный расчёт на допустимых входах. Источник параметров тот же."""
+    cast = {0: int, 32: c_int32, 64: c_int64}[model.width]
+
+    def signed(value):
+        return cast(value).value if model.width else value
+
+    a, b, c, d = point
+    if not d or not model.contains(point):
+        return None
+    total = signed(a*b+c)
+    ratio = Fraction(total, d)
+    quotient = floor(ratio) if model.floor else int(ratio)
+    # Остаток вычисляем до свёртки частного, в том числе для MIN / -1.
+    value = total-quotient*d if model.remainder else signed(quotient)
+    first = model.threshold + int(not model.inclusive)
+    return signed(value-model.amount) if value >= first else value
 
 
 def echoes(task):
@@ -23,65 +60,93 @@ def echoes(task):
     return other
 
 
-def trace(tree, observer, altered=None):
+def trace(tree, source, altered=None):
     rows = []
     while tree.point is not None:
         x = tree.point
-        answer = observer(x) if altered is None or altered[0] != x else altered[1]
+        answer = source.read(x) if altered is None or altered[0] != x else altered[1]
         rows.append((x, answer))
         tree = nq.respond(tree, answer)
         if tree is None:
-            return None, rows
-    return (tree.models[0] if len(tree.models) == 1 else None), rows
+            return None, Observation(source, tuple(rows))
+    return (tree.models[0] if len(tree.models) == 1 else None), Observation(source, tuple(rows))
 
 
-def review(rows, alternatives, independent_answer, *, independent):
-    if independent is not True:
-        return "shared", 0
+def diagnose(observation, alternatives, other):
+    """Одинаковое число на другом входе ещё не даёт второго свидетельства."""
     used = 0
-    for x, expected in rows:
-        if x not in alternatives:
+    taken = {x for x, _ in observation.rows}
+    for x, expected in observation.rows:
+        if type(expected) is not int:
+            return "invalid", used
+        if x not in alternatives or alternatives[x] in taken:
             return "unavailable", used
-        actual = independent_answer(alternatives[x])
+        taken.add(alternatives[x])
+        actual = other.read(alternatives[x])
         used += 1
         if type(actual) is not int:
             return "invalid", used
         if actual != expected:
             return "refuted", used
-    return ("agrees" if rows else "unavailable"), used
+    return ("agrees" if used else "unavailable"), used
 
 
-def trial(tree, model, alternatives, observer):
+def review(observation, alternatives, other):
+    """Как в R33, проверяем известность и непересечение всех заявленных корней."""
+    first = observation.source
+    if not known(first.origins) or not known(other.origins):
+        return "unknown", 0
+    if (first.read is other.read or first.read == other.read
+            or not first.origins.isdisjoint(other.origins)):
+        return "shared", 0
+    status, used = diagnose(observation, alternatives, other)
+    return ("confirmed" if status == "agrees" else status), used
+
+
+def probe(counts, kind, observation, alternatives, second):
+    for name, source in (("repeat", observation.source), ("rational", second)):
+        status, used = diagnose(observation, alternatives, source)
+        counts[f"{name}_{kind}_{status}"] += 1
+        counts[f"{name}_{kind}_questions"] += used
+        if kind == "bad":
+            r21.check(status != "agrees", "Разовую ошибку не заметили")
+        r21.check(review(observation, alternatives, source) == ("shared", 0),
+                  "Допущен источник с общим предком")
+        counts[f"{name}_shared"] += 1
+    masked = Source(second.read, frozenset())
+    r21.check(review(observation, alternatives, masked) == ("unknown", 0),
+              "Допущен неизвестный источник")
+    counts["unknown"] += 1
+
+
+def trial(tree, model, alternatives, source, second):
     counts = Counter()
-    chosen, rows = trace(tree, observer)
+    chosen, original = trace(tree, source)
     if chosen is not None:
         r21.check(chosen == model, "Неверно выбран профиль без искажения")
-        status, additional = review(rows, alternatives, observer, independent=True)
-        counts["clean_"+status] += 1
-        counts["extra_valid"] += additional
+        probe(counts, "clean", original, alternatives, second)
     # Меняем ровно один ответ на соответствующий другой допустимой ветви.
     node = tree
-    for index, (point, right) in enumerate(rows):
+    for index, (point, right) in enumerate(original.rows):
         for wrong, _ in node.branches:
             if right == wrong:
                 continue
             counts["injected"] += 1
-            proposed, changed = trace(tree, observer, (point, wrong))
+            proposed, changed = trace(tree, source, (point, wrong))
             if proposed is None:
                 counts["stopped"] += 1
                 continue
             r21.check(proposed != model, "Подмена не извлекла другую версию")
-            status, used = review(changed, alternatives, observer, independent=True)
-            r21.check(status != "agrees", "Неверное свидетельство принято")
             counts["first_wrong" if not index else "later_wrong"] += 1
-            counts["bad_"+status] += 1
-            counts["extra_bad"] += used
-            # Модель общей ошибки согласована с неверной версией целиком.
-            same = lambda x: nc.evaluate(proposed, x).answer
-            replay, _ = review(changed, alternatives, same, independent=True)
+            probe(counts, "bad", changed, alternatives, second)
+            # Версия выбрана по искажённым строкам, поэтому наследует их корни.
+            same = Source(lambda x, m=proposed: nc.evaluate(m, x).answer,
+                          source.origins | {"chosen"})
+            replay, _ = diagnose(changed, alternatives, same)
             counts["shared_would_pass"] += int(replay == "agrees")
-            r21.check(review(changed, alternatives, same, independent=False)[0] == "shared",
-                      "У общего источника отозвана проверка независимости")
+            r21.check(review(changed, alternatives, same) == ("shared", 0),
+                      "Допущена версия, повторяющая общую ошибку")
+            counts["shared_blocked"] += 1
         node = nq.respond(node, right)
     return counts
 
@@ -96,10 +161,15 @@ def run(machine):
     kotlin = [(m, row) for m, row in keys if m.width]
     answers = {(m, row): nc.python_native(m, row).answer for m, row in keys if not m.width}
     answers.update((key, result.answer) for key, result in zip(kotlin, machine(kotlin), strict=True))
-    total = Counter(python=len(keys)-len(kotlin), jvm=len(kotlin))
+    other = {(m, row): rational(m, row) for m, row in keys}
+    r21.check(answers == other, "Расхождение на исходных или симметричных входах")
+    total = Counter(python=len(keys)-len(kotlin), jvm=len(kotlin), rational=len(other))
     for task, tree, checks in trees:
         for model in task.models():
-            total.update(trial(tree, model, checks, lambda x: answers[model, x]))
+            runtime = "jvm" if model.width else "python"
+            native = Source(lambda x, m=model: answers[m, x], frozenset({"profile", runtime}))
+            second = Source(lambda x, m=model: other[m, x], frozenset({"profile", "python", "fraction"}))
+            total.update(trial(tree, model, checks, native, second))
     return total
 
 
