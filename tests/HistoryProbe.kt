@@ -3,6 +3,7 @@ package com.uroboros.will.tasks
 import com.uroboros.calculator.Product
 import java.awt.Component
 import java.awt.Container
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.WRITE
@@ -107,10 +108,13 @@ internal fun checkHistory(original: Path, copy: Path, before: ByteArray) {
             channel.lock().use { HistoryWindow(dir).locked() }
         }
     }
-    // Свежий процесс без состояния первого окна. Открываем обе версии после ремонта.
+    // В Windows JDK 17 может заменить кириллицу в аргументах на «?» ещё до main.
+    // Проверяем те же каталоги в свежем процессе, передавая только ASCII.
+    val locations = listOf(dir, next).map { it.toUri().toASCIIString() }
+    check(locations.all { uri -> uri.all { it.code < 128 } })
     val process = ProcessBuilder("java", "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8",
         "-cp", System.getProperty("java.class.path"), "com.uroboros.will.tasks.HistoryProbeKt",
-        dir.toString(), next.toString()).inheritIO().start()
+        *locations.toTypedArray()).inheritIO().start()
     try {
         check(process.waitFor(25, TimeUnit.SECONDS) && process.exitValue() == 0)
     } finally { process.destroyForcibly() }
@@ -144,7 +148,7 @@ private fun String.replaceLastResult() = substringBeforeLast('\t') + "\t999\n"
 fun main(args: Array<String>) {
     check(args.size == 2)
     SwingUtilities.invokeAndWait {
-        HistoryWindow(Path.of(args[0])).reopen(19)
-        HistoryWindow(Path.of(args[1])).reopen(22)
+        HistoryWindow(Path.of(URI.create(args[0]))).reopen(19)
+        HistoryWindow(Path.of(URI.create(args[1]))).reopen(22)
     }
 }
