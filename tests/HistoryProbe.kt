@@ -25,9 +25,9 @@ private class HistoryWindow(dir: Path) {
     private val input = listOf("6", "2", "8", "1")
     private fun result(n: Int) = check(controls.filterIsInstance<JLabel>().any { it.text == "Результат   $n" })
 
-    fun write(expected: Int) {
+    fun write(expected: Int, values: List<String> = input, total: Int = 1) {
         check(!save.isEnabled && !open.isEnabled && saved.itemCount == 0)
-        fields.zip(input).forEach { (field, n) -> field.text = n }
+        fields.zip(values).forEach { (field, n) -> field.text = n }
         run.doClick(0)
         result(expected)
         check(save.isEnabled)
@@ -35,10 +35,10 @@ private class HistoryWindow(dir: Path) {
         check(!save.isEnabled)
         run.doClick(0)
         check(!save.isEnabled)
-        fields.first().text = input.first()
+        fields.first().text = values.first()
         run.doClick(0)
         save.doClick(0)
-        check(!save.isEnabled && saved.itemCount == 1)
+        check(!save.isEnabled && saved.itemCount == total)
     }
 
     fun reopen(expected: Int) {
@@ -114,6 +114,17 @@ internal fun checkHistory(original: Path, copy: Path, before: ByteArray) {
     try {
         check(process.waitFor(25, TimeUnit.SECONDS) && process.exitValue() == 0)
     } finally { process.destroyForcibly() }
+    // Оба окна видели пустую историю. Второе должно сохранить и первую строку.
+    val shared = Files.createDirectory(original.parent.resolve("Два окна"))
+    Files.copy(dir.resolve("calculation.txt"), shared.resolve("calculation.txt"))
+    SwingUtilities.invokeAndWait {
+        val first = HistoryWindow(shared)
+        val second = HistoryWindow(shared)
+        first.write(19)
+        second.write(84, listOf("17", "5", "3", "4"), total = 2)
+    }
+    val lines = Files.readAllLines(shared.resolve("calculations.tsv"))
+    check(lines.size == 3 && lines[1].endsWith("\t19") && lines[2].endsWith("\t84"))
     // Испорченные данные и записи с чужой формулой остаются нетронутыми.
     val scratch = Files.createDirectory(original.parent.resolve("Плохая история"))
     Files.copy(dir.resolve("calculation.txt"), scratch.resolve("calculation.txt"))
