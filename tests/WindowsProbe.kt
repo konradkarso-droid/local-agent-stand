@@ -223,6 +223,7 @@ fun main(args: Array<String>) {
     checkRevisionChange(java.nio.file.Path.of(args.single()))
     verify(3, "ab+c-")
     verify(4, "ab*c*d+")
+    checkExperiments(java.nio.file.Path.of(args.single()))
     for (n in 3..4) transfer(n)
 }
 

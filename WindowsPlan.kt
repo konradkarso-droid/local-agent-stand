@@ -168,6 +168,7 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
                     ready = null
                     original = null
                     save.isVisible = false
+                    "Проверил описание в папке. Дополнительный пример сошёлся.\n" +
                     "Калькулятор готов. Открой Calculator.exe в папке $directory. " +
                         "Рядом находятся исходники в sources.zip и квитанция receipt.json."
                 }
@@ -423,6 +424,8 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
                         (e.cause as FalconStop).explanation + " Повтора не будет."
                     else if (e.cause is ControlMismatch)
                         "Программу не выдал. " + OrderJournal.StopCause.CONTROL.advice
+                    else if (e.cause is ExperimentMismatch)
+                        OrderJournal.StopCause.EXPERIMENT.advice
                     else if (e.cause is OriginalMismatch && ready != null) {
                         "Проверенную копию оставил в этом окне. Восстанови исходную версию в прежней папке " +
                             "и снова нажми «Сохранить программу…». Перед выдачей сверю оригинал. Расчёт повторять не буду."
@@ -537,6 +540,7 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
                     ready = result
                     save.isVisible = true
                     "Совпали все примеры. Открытых — ${result.examples.size}, контрольных — ${result.controlCount}. " +
+                        "\n" + checkNotNull(pendingTicket).experimentReport() + "\n" +
                         "Нажми «Сохранить программу…» и выбери, где создать папку с калькулятором."
                 }
             }
