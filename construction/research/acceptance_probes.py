@@ -92,25 +92,35 @@ def propose(candidate, *, window=False, tick=None):
     return Proposal(candidate, tuple(rows), other, calls)
 
 
-def verdict(plan, candidate, evidence, *, independent):
-    """Сверка уже полученных контрольных строк. Установление происхождения вне модели."""
-    if plan.candidate != candidate:
+def verdict(plan, candidate, evidence, *, independent, answer_revision):
+    """Проверяем редакцию результата, полноту проб и только потом сами ответы."""
+    if type(plan) is not Proposal or type(candidate) is not Candidate:
+        return "invalid"
+    if (type(answer_revision) is not int or answer_revision < 1
+            or type(candidate.revision) is not int or candidate.revision < 1
+            or type(plan.candidate) is not Candidate or type(plan.candidate.revision) is not int
+            or plan.candidate.revision < 1):
+        return "invalid"
+    if plan.candidate != candidate or answer_revision != candidate.revision:
         return "stale"
     if plan.unresolved:
         return "unresolved"
-    i, j = candidate.axes
-    a, b = candidate.pair
-    points = tuple(x for x, _ in plan.probes)
-    needed = {(a, b), (a-1, b), (a, b-1)}
-    if (len(points) not in (3, 4) or len(set(points)) != len(points)
-            or set(points).intersection(candidate.occupied)
-            or not needed <= {(x[i], x[j]) for x in points}):
-        return "incomplete"
     if independent is not True:
         return "shared"
-    if len(evidence) != len(plan.probes):
+    if evidence is None:
         return "missing"
-    for (x, value), (point, expected) in zip(evidence, plan.probes, strict=True):
+    if type(evidence) not in (tuple, list):
+        return "invalid"
+    # Повторный внутренний прогноз контролирует целостность плана.
+    # Он ничего не добавляет к независимости ответов заказчика.
+    if plan != propose(candidate):
+        return "incomplete"
+    if len(evidence) != len(plan.probes):
+        return "missing" if len(evidence) < len(plan.probes) else "invalid"
+    for row, (point, expected) in zip(evidence, plan.probes, strict=True):
+        if type(row) not in (tuple, list) or len(row) != 2:
+            return "invalid"
+        x, value = row
         if (type(x) is not tuple or len(x) != 3 or any(type(n) is not int for n in x)
                 or x != point or type(value) is not int or not -(2**31) <= value < 2**31):
             return "invalid"

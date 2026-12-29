@@ -42,7 +42,7 @@ def trial(chosen):
     if plan.unresolved:
         return totals
     rows = evidence(plan, chosen)
-    result = ap.verdict(plan, chosen, rows, independent=True)
+    result = ap.verdict(plan, chosen, rows, answer_revision=chosen.revision, independent=True)
     r21.check(result == "confirmed", "Верный контроль не принят")
     totals["correct"] += 1
     for rival in alternatives(chosen):
@@ -52,20 +52,20 @@ def trial(chosen):
         totals["rivals"] += 1
         totals["naive_shared_miss"] += int(plan.probes == rows)
         totals["window_miss"] += int(baseline.probes == evidence(baseline, rival))
-        shared = ap.verdict(plan, chosen, rows, independent=False)
-        independent = ap.verdict(plan, chosen, wrong, independent=True)
+        shared = ap.verdict(plan, chosen, rows, answer_revision=chosen.revision, independent=False)
+        independent = ap.verdict(plan, chosen, wrong, answer_revision=chosen.revision, independent=True)
         r21.check(shared == "shared" and independent == "refuted", "Пропущена общая ошибка")
         totals["independent_refutations"] += 1
     for i in range(len(rows)):
         x, y = rows[i]
         for incorrect, expected in ((None, "invalid"), (True, "invalid"), (y+1, "refuted")):
             altered = rows[:i]+((x, incorrect),)+rows[i+1:]
-            r21.check(ap.verdict(plan, chosen, altered, independent=True) == expected,
+            r21.check(ap.verdict(plan, chosen, altered, answer_revision=chosen.revision, independent=True) == expected,
                       "Неверная обработка ответа")
             totals[expected] += 1
-    r21.check(ap.verdict(plan, chosen, rows[:-1], independent=True) == "missing", "Пропуск")
+    r21.check(ap.verdict(plan, chosen, rows[:-1], answer_revision=chosen.revision, independent=True) == "missing", "Пропуск")
     changed = replace(chosen, revision=chosen.revision+1)
-    r21.check(ap.verdict(plan, changed, rows, independent=True) == "stale", "Старая версия")
+    r21.check(ap.verdict(plan, changed, rows, answer_revision=chosen.revision, independent=True) == "stale", "Старая версия")
     return totals
 
 
