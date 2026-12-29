@@ -5,12 +5,12 @@ import java.util.concurrent.TimeUnit
 
 /** Leave the third input constant. All four neighbours must be new to the search. */
 private fun Discount.corners(open: List<Example>): List<List<Int>> {
-    val free = 3 - first - second
+    val free = 3 - first.index - second.index
     val fixed = (0..100).first { n -> open.none { it.inputs[free] == n } }
     return (0..3).map { bits ->
         MutableList(3) { fixed }.also { row ->
-            row[first] = lower - 1 + bits / 2
-            row[second] = other - 1 + bits % 2
+            row[first.index] = if (bits < 2) first.outside else first.limit
+            row[second.index] = if (bits % 2 == 0) second.outside else second.limit
         }.toList()
     }
 }
@@ -110,7 +110,9 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         phase = Phase.ERROR
         return Reply("Сверил программу ${snapshot.revision.take(12)}. По сохранённой формуле " +
             "${snapshot.state.formula.format(names)}. На каких входах она ошибается? " +
-            "Введи ${names.joinToString(" ")} и ожидаемый ответ через =.")
+            "Введи ${names.joinToString(" ")} и ожидаемый ответ через =. " +
+            "Если в калькуляторе есть история, выбери расчёт и нажми «Для ремонта». " +
+            "Укажи нужный итог и скопируй сюда получившуюся строку.")
     }
 
     fun clear() {
@@ -140,7 +142,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             if (direction(text) != "program") return null
             phase = Phase.NAMES
             return Reply("Какие величины участвуют? Назови три или четыре через пробел. Например, цена количество доставка скидка. " +
-                "Если скидку нужно вычислять, напиши, например, «цена количество доставка; скидка 4 если цена >= 10 и количество >= 3». Вместо неизвестного порога поставь знак вопроса.")
+                "Если скидку нужно вычислять, напиши, например, «цена количество доставка; скидка 4 если цена >= 10 и количество >= 3». Можно также задать максимум через <=. Вместо неизвестного порога поставь знак вопроса.")
         }
         val word = text.lowercase().trimEnd('.', '!')
         if (word in setOf("отмена", "отмени", "стоп", "не надо") || (word == "нет" && phase != Phase.TERMS))
@@ -193,7 +195,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
                 if (labels.size != 3) return Reply("Для вычисляемой скидки нужны три величины до знака «;».")
                 val terms = DiscountTerms.parse(text.substringAfter(';'), labels)
                     ?: return Reply("Повтори названия и условие. Например, «цена количество доставка; скидка 4 если цена >= 10 и количество >= 3». " +
-                        "Используй две разные величины, пороги от −99 до 100 или ? и скидку от 1 до 100.")
+                        "Нужны две разные величины и скидка от 1 до 100. Минимум (>=) от −99 до 100, максимум (<=) от −100 до 99. Неизвестный порог обозначь знаком ?.")
                 discount = terms.fixed
                 if (discount == null) missing = terms
             }
@@ -292,11 +294,11 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             val next = search()
             if (!active) return next
             return next.copy(text = "По этим данным скидка действует, если " +
-                "${names[d.first]} ≥ ${d.lower} и ${names[d.second]} ≥ ${d.other}. " + next.text)
+                "${d.condition(names)}. " + next.text)
         }
         phase = Phase.TERMS
         thresholdChoices = options
-        val prompt = options.question.prompt(names[options.terms.first], names[options.terms.second])
+        val prompt = options.prompt(names)
         val back = if (options.previous == null) "" else " «Назад» вернёт к предыдущему вопросу."
         return Reply("Осталось пар порогов — ${options.size}. $prompt Ответь «да» или «нет».$back Для остановки напиши «Отмена».")
     }
@@ -448,6 +450,23 @@ internal fun sampleInferredDiscount(wrong: Int = -1): ConfirmedOrder<VerifiedCal
         val reply = say((if (i == wrong) answer + 1 else answer).toString())
         check(if (i == 3) "План калькулятора" in reply else "Контроль ${i + 2} из 4" in reply)
     }
+    return checkNotNull(chat.receive("Подтверждаю")?.permit)
+}
+
+internal fun sampleDeliveryRange(): ConfirmedOrder<VerifiedCalculation> {
+    val chat = CalculatorDialogue()
+    fun say(line: String) = checkNotNull(chat.receive(line)).also { check(it.permit == null) }.text
+    say("Сделай калькулятор")
+    say("цена количество расстояние; скидка 4 если количество >= ? и расстояние <= ?")
+    for (row in listOf("5 3 8 = 19", "6 2 8 = 20", "7 3 11 = 32", "0 3 8 = 4")) say(row)
+    val prompt = say("Готово")
+    check("пар порогов — 3" in prompt && "расстояние = 10" in prompt)
+    check("расстояние = 9" in say("нет"))
+    check(say("назад") == prompt)
+    val start = say("да")
+    check("количество ≥ 3 и расстояние ≤ 10" in start && "Контроль 1 из 4" in start)
+    for (answer in listOf("13", "12", "14")) say(answer)
+    check("План калькулятора" in say("9"))
     return checkNotNull(chat.receive("Подтверждаю")?.permit)
 }
 

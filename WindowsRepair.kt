@@ -63,18 +63,26 @@ internal class Original private constructor(
             val parent = if (proof.has("parent")) proof.getString("parent") else null
             require(parent == null || parent.matches(Regex("[a-f0-9]{64}")))
             val verified = VerifiedCalculation(names, formula, examples, count, parent)
-            val expected = Delivery.files(verified, id)
+            val legacy = "CalculationHistory.kt" !in data
+            val expected = Delivery.files(verified, id, legacyWindow = legacy)
             require(expected.keys == data.keys)
             require(expected.all { (key, value) ->
                 when (key) {
                     "receipt.json" -> JSONObject(value).similar(proof)
+                    "CalculationHistory.kt" -> data.getValue(key).replace("\r\n", "\n") == value.replace("\r\n", "\n")
                     "OfflineCalculator.kt" -> {
-                        // Pre-discount products have two known source revisions.
+                        // Older windows can only represent the conditions they originally supported.
                         val window = data.getValue(key).replace("\r\n", "\n")
-                        window == value.replace("\r\n", "\n") || (saved.discount == null && java.util.HexFormat.of().formatHex(
-                            MessageDigest.getInstance("SHA-256").digest(window.toByteArray())
-                        ) in setOf("8d4935c658f52fd30c5c8aeb4a804cde46cf2972ef635b81171f7eba8dc6b182",
-                            "ef1a0e0363fb3d4941bdd37d7b2ee3a6008cb061924064dcbf787b04f8080978"))
+                        if (!legacy) window == value.replace("\r\n", "\n")
+                        else when (java.util.HexFormat.of().formatHex(
+                            MessageDigest.getInstance("SHA-256").digest(window.toByteArray()))) {
+                            "8d4935c658f52fd30c5c8aeb4a804cde46cf2972ef635b81171f7eba8dc6b182",
+                            "ef1a0e0363fb3d4941bdd37d7b2ee3a6008cb061924064dcbf787b04f8080978" -> saved.discount == null
+                            "e7c6813155a0065e0483a0ce9d0ad7386474e3d3de8ca848161ce51b51e2d726" ->
+                                saved.discount?.let { !it.first.maximum && !it.second.maximum } ?: true
+                            "fb08c44fc0bc0089384744e3ee65962e96698cf74dbd3996e7bb8d9cb03d82bd" -> true
+                            else -> false
+                        }
                     }
                     else -> value == data[key]
                 }

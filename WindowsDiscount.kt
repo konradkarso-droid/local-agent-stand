@@ -1,6 +1,7 @@
 package com.uroboros.will.tasks
 
 import com.uroboros.calculator.Discount
+import com.uroboros.calculator.Threshold
 import java.util.BitSet
 
 /** Границы, которые умеет проверять и сохранять готовое окно. */
@@ -9,9 +10,18 @@ private const val HIGH = 100
 private const val SIDE = HIGH - LOW + 1
 
 internal class DiscountTerms private constructor(
-    val first: Int, val lower: Int?, val second: Int, val other: Int?, val amount: Int
+    val first: Axis, val second: Axis, val amount: Int
 ) {
-    val fixed = if (lower != null && other != null) Discount(first, lower, second, other, amount) else null
+    // x ≤ b равносильно −x ≥ −b. Отражение работает в обе стороны.
+    class Axis(val index: Int, private val maximum: Boolean, limit: Int?) {
+        fun reflect(n: Int) = if (maximum) -n else n
+        val known = limit?.let(::reflect)
+        fun input(row: Example) = reflect(row.inputs[index])
+        fun bound(n: Int) = Threshold(index, reflect(n), maximum)
+    }
+
+    fun discount(x: Int, y: Int) = Discount(first.bound(x), second.bound(y), amount)
+    val fixed = if (first.known != null && second.known != null) discount(first.known, second.known) else null
 
     /** В каждой строке базовая формула либо даёт итог сразу, либо даёт итог плюс скидку.
      * Для фиксированного первого порога эти сведения задают интервал вторых порогов.
@@ -31,12 +41,12 @@ internal class DiscountTerms private constructor(
                 }
             }
             if (!fits) continue
-            val maxFirst = minOf(lower ?: HIGH, active.minOfOrNull { it.inputs[first] } ?: HIGH)
-            val maxSecond = minOf(other ?: HIGH, active.minOfOrNull { it.inputs[second] } ?: HIGH)
-            for (a in (lower ?: LOW)..maxFirst) {
-                var minSecond = other ?: LOW
+            val maxFirst = minOf(first.known ?: HIGH, active.minOfOrNull(first::input) ?: HIGH)
+            val maxSecond = minOf(second.known ?: HIGH, active.minOfOrNull(second::input) ?: HIGH)
+            for (a in (first.known ?: LOW)..maxFirst) {
+                var minSecond = second.known ?: LOW
                 for (row in inactive) {
-                    if (row.inputs[first] >= a) minSecond = maxOf(minSecond, row.inputs[second] + 1)
+                    if (first.input(row) >= a) minSecond = maxOf(minSecond, second.input(row) + 1)
                 }
                 if (minSecond <= maxSecond) {
                     val offset = (a - LOW) * SIDE
@@ -49,16 +59,18 @@ internal class DiscountTerms private constructor(
 
     companion object {
         private val syntax = Regex(
-            """скидка\s+([0-9]{1,3})\s+если\s+([\p{L}0-9_]+)\s*(?:>=|≥)\s*(-?[0-9]{1,3}|\?)""" +
-            """\s+и\s+([\p{L}0-9_]+)\s*(?:>=|≥)\s*(-?[0-9]{1,3}|\?)""", RegexOption.IGNORE_CASE)
+            """скидка\s+([0-9]{1,3})\s+если\s+([\p{L}0-9_]+)\s*(>=|≥|<=|≤)\s*(-?[0-9]{1,3}|\?)""" +
+            """\s+и\s+([\p{L}0-9_]+)\s*(>=|≥|<=|≤)\s*(-?[0-9]{1,3}|\?)""", RegexOption.IGNORE_CASE)
 
         fun parse(text: String, names: List<String>): DiscountTerms? {
-            val (value, a, x, b, y) = syntax.matchEntire(text.trim())?.destructured ?: return null
+            val (value, a, signA, x, b, signB, y) = syntax.matchEntire(text.trim())?.destructured ?: return null
             val first = names.indexOfFirst { it.equals(a, ignoreCase = true) }
             val second = names.indexOfFirst { it.equals(b, ignoreCase = true) }
             if (first !in 0..2 || second !in 0..2 || first == second || value.toInt() !in 1..100) return null
-            if (listOf(x, y).any { it != "?" && it.toInt() !in LOW..HIGH }) return null
-            return DiscountTerms(first, x.toIntOrNull(), second, y.toIntOrNull(), value.toInt())
+            val left = Axis(first, signA == "<=" || signA == "≤", x.toIntOrNull())
+            val right = Axis(second, signB == "<=" || signB == "≤", y.toIntOrNull())
+            if (listOfNotNull(left.known, right.known).any { it !in LOW..HIGH }) return null
+            return DiscountTerms(left, right, value.toInt())
         }
     }
 }
@@ -73,14 +85,19 @@ internal class DiscountChoices(
     fun single(): Discount {
         check(size == 1)
         val index = pairs.nextSetBit(0)
-        return Discount(terms.first, LOW + index / SIDE, terms.second, LOW + index % SIDE, terms.amount)
+        return terms.discount(LOW + index / SIDE, LOW + index % SIDE)
     }
 
-    data class Question(val x: Int, val y: Int) {
-        fun prompt(first: String, second: String) = when {
-            y == HIGH -> "Если $first = $x, условие по этой величине уже выполнено?"
-            x == HIGH -> "Если $second = $y, условие по этой величине уже выполнено?"
-            else -> "Если $first = $x и $second = $y, действует скидка?"
+    data class Question(val x: Int, val y: Int)
+
+    fun prompt(names: List<String>): String {
+        val (x, y) = question
+        val left = "${names[terms.first.index]} = ${terms.first.reflect(x)}"
+        val right = "${names[terms.second.index]} = ${terms.second.reflect(y)}"
+        return when {
+            y == HIGH -> "Если $left, условие по этой величине уже выполнено?"
+            x == HIGH -> "Если $right, условие по этой величине уже выполнено?"
+            else -> "Если $left и $right, действует скидка?"
         }
     }
 

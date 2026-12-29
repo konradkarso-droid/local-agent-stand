@@ -23,11 +23,20 @@ internal fun checkRevisionChange(root: Path) {
     }
 
     val original = create(true)
+    val (history, example) = saveOriginalRow(original)
     val other = create(false)
     // Формула даже не менялась. Это другой заказ с другим набором примеров.
     check(original.state.formula.id == other.state.formula.id && original.revision != other.revision)
     fun repair(): Pair<OrderJournal.Ticket, VerifiedCalculation> {
-        val plan = repairSample(original)
+        // Строка пришла из окна расчёта. Одной строки недостаточно для допуска.
+        val chat = CalculatorDialogue()
+        chat.repair(original)
+        check("раньше было 19" in checkNotNull(chat.receive(example)).text)
+        check(chat.receive("Подтверждаю")!!.permit == null)
+        check("контрольный" in chat.receive("Условие изменилось")!!.text)
+        check(chat.receive("7 4 0 3 = 21")!!.permit == null)
+        check("Ремонт копии" in chat.receive("")!!.text)
+        val plan = checkNotNull(chat.receive("Подтверждаю"))
         val before = checkNotNull(plan.before)
         val permit = checkNotNull(plan.permit)
         val ticket = book.begin(permit.kind, permit.id)
@@ -77,6 +86,7 @@ internal fun checkRevisionChange(root: Path) {
     Files.createDirectory(ready)
     val result = Delivery.save(copy, ready, ChainProcess(continuation = ticket), original)
     val saved = Original.read(result)
+    checkHistory(original.folder, result, history)
     check(saved.state.parent == original.revision && saved.state.formula.value(listOf(6, 2, 8, 1)) == 22)
     check(events(ticket) == listOf("BEGIN", "RUN", "REPRODUCED", "RUN", "VERIFIED",
         "SAVING", "HELD", "SAVING", "PUBLISHED"))

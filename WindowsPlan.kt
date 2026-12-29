@@ -169,7 +169,9 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
                     original = null
                     save.isVisible = false
                     "Калькулятор готов. Открой Calculator.exe в папке $directory. " +
-                        "Рядом находятся исходники в sources.zip и квитанция receipt.json."
+                        "Рядом находятся исходники в sources.zip и квитанция receipt.json. " +
+                        "Кнопка «Сохранить расчёт» добавляет запись в историю этой программы." +
+                        if (source != null) " У копии своя пустая история. Записи оригинала остались на месте." else ""
                 }
             }
         }
@@ -802,12 +804,15 @@ fun main(args: Array<String>) {
             val folder = Delivery.save(result, parent, ChainProcess(continuation = worker.ticket))
             check("выдана" in book.describe(key) && folder.toString() in book.describe(key))
             checkRepair(folder, parent, book)
-            val discount = sampleInferredDiscount()
-            val runner = ChainProcess()
-            val checked = runner.recorded(book, discount) { CalculatorRun(discount).execute(runner) }
-            val target = java.nio.file.Files.createDirectory(parent.resolve("discount"))
-            val issued = Delivery.save(checked, target, runner)
-            check(Original.read(issued).state.formula.discount != null)
+            fun checkDelivery(name: String, discount: ConfirmedOrder<VerifiedCalculation>) {
+                val runner = ChainProcess()
+                val checked = runner.recorded(book, discount) { CalculatorRun(discount).execute(runner) }
+                val target = java.nio.file.Files.createDirectory(parent.resolve(name))
+                val issued = Delivery.save(checked, target, runner)
+                check(Original.read(issued).state.formula.plan.descriptor == checked.formula.plan.descriptor)
+            }
+            checkDelivery("discount", sampleInferredDiscount())
+            checkDelivery("range", sampleDeliveryRange())
         } catch (e: Exception) {
             kotlin.system.exitProcess(4)
         }
