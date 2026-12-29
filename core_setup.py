@@ -61,7 +61,7 @@ def assemble(src, out, env, *, planner=False, product=None):
                    "-cp", cp, "-d", classes, "@" + str(args), start.ROOT / entry,
                    start.ROOT / "DesktopAlexander.kt", start.ROOT / "WindowsChain.kt",
                    start.ROOT / "WindowsRules.kt", start.ROOT / "WindowsCalculator.kt",
-                   start.ROOT / "WindowsDiscount.kt",
+                   start.ROOT / "WindowsDiscount.kt", start.ROOT / "WindowsExperiment.kt",
                    start.ROOT / "WindowsDelivery.kt", start.ROOT / "WindowsRepair.kt",
                    start.ROOT / "WindowsCycle.kt", start.ROOT / "WindowsJournal.kt", start.ROOT / "WindowsModel.kt",
                    start.ROOT / "WindowsProgress.kt", start.ROOT / "WindowsWorkspace.kt",

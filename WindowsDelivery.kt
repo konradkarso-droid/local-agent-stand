@@ -66,7 +66,7 @@ internal object Delivery {
         return files
     }
 
-    private fun sourceArchive(folder: Path, verified: VerifiedCalculation, key: String) {
+    private fun sourceArchive(folder: Path, verified: VerifiedCalculation, key: String): Path {
         val files = files(verified, key)
         ZipOutputStream(Files.newOutputStream(folder.resolve("sources.zip"), CREATE_NEW)).use { zip ->
             for ((path, text) in files) {
@@ -77,7 +77,7 @@ internal object Delivery {
         }
         Files.writeString(folder.resolve("receipt.json"), files.getValue("receipt.json"), CREATE_NEW)
         val app = if (Files.isDirectory(folder.resolve("app"))) "app" else "lib/app"
-        Files.writeString(folder.resolve(app).resolve("calculation.txt"), files.getValue("calculation.txt"), CREATE_NEW)
+        return Files.writeString(folder.resolve(app).resolve("calculation.txt"), files.getValue("calculation.txt"), CREATE_NEW)
     }
 
     fun save(verified: VerifiedCalculation, selected: Path, worker: ChainProcess, original: Original? = null): Path {
@@ -87,7 +87,7 @@ internal object Delivery {
         if (original != null) require(!parent.startsWith(original.folder))
         val ticket = checkNotNull(worker.ticket)
         worker.ensureActive()
-        ticket.requireDelivery(verified, original)
+        val experiment = ticket.requireDelivery(verified, original)
         val key = ticket.id
         val target = parent.resolve("Calculator-" + key.take(8))
         val request = ActionRequest(ActionType.FILE_WRITE, "WindowsCalculator",
@@ -110,9 +110,11 @@ internal object Delivery {
                     Files.newOutputStream(dest, CREATE_NEW).use { output -> zip.copyTo(output) }
                 }
             }
-            sourceArchive(stage, verified, key)
+            val descriptor = sourceArchive(stage, verified, key)
             if (System.getProperty("os.name").startsWith("Windows"))
                 require(Files.isRegularFile(stage.resolve("Calculator.exe")))
+            worker.ensureActive()
+            experiment.checkPrepared(descriptor, verified)
             worker.publish(target) {
                 checkWrite()
                 Files.move(stage, target)

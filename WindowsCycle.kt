@@ -52,6 +52,7 @@ internal class OrderSteps(private val approved: ConfirmedOrder<*>, private val t
     private var next: ConfirmedOrder<*>? = approved.before ?: approved
     private var running: ConfirmedOrder<*>? = null
     private var result: Any? = null
+    private var experiment: FormulaExperiment? = null
 
     @Synchronized fun expect(step: ConfirmedOrder<*>) {
         check(step === next && step.id == ticket.id && step.kind == ticket.kind)
@@ -76,6 +77,11 @@ internal class OrderSteps(private val approved: ConfirmedOrder<*>, private val t
             next = approved
         } else {
             check(step === approved)
+            // Только после успешной сверки CALC1 и независимого контроля.
+            if (checked is VerifiedCalculation) {
+                val original = (approved.before?.order as? Reproduce)?.original
+                experiment = (step.order as CalculatorOrder).experiment(original?.state?.formula)
+            }
             result = checked
         }
         return checked
@@ -86,7 +92,7 @@ internal class OrderSteps(private val approved: ConfirmedOrder<*>, private val t
         result = null
         if (ticket.kind.delivery) {
             check(checked is VerifiedCalculation && checked === value)
-            ticket.verified(checked, (approved.before?.order as? Reproduce)?.original)
+            ticket.verified(checked, (approved.before?.order as? Reproduce)?.original, checkNotNull(experiment))
         } else {
             check(checked is Int && checked == value)
             ticket.append("DONE", tokens = checked.takeIf { ticket.kind == OrderJournal.Kind.FALCON })

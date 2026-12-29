@@ -43,6 +43,10 @@ internal class CalculatorOrder(
         formula.discount?.let { require(this.controls.map { it.inputs } == it.corners(this.examples)) }
     }
 
+    fun experiment(original: Formula?) = FormulaExperiment.run(formula, labels, examples, original) { candidate ->
+        rows.any { it.inputs == candidate }
+    }
+
     override fun wire(): String {
         val batch = rows.joinToString(",") { formula.plan.inputs(it.inputs).joinToString(",", "[", "]") }
         return """["CALC1","${formula.plan.rule}",[$batch]]"""
@@ -403,7 +407,8 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         return Reply("План калькулятора\n${checkNotNull(selected).format(names)}\n" +
             "Открытых примеров — ${examples.size}, контрольных — ${controls.size}. " +
             action + "Температура неизвестна. " +
-            "Если результаты совпадут, предложу сохранить программу. " +
+            "При совпадении сам проверю ещё один пример в памяти окна без нового запуска. " +
+            "Предложу сохранить программу и сверю этот пример перед выдачей. " +
             "Напиши «Подтверждаю» в течение пяти минут или «Отмена».")
     }
 }

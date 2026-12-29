@@ -22,6 +22,7 @@ internal class OrderJournal(private val directory: Path) {
     // В журнал попадает только одна из известных причин, без текста ошибки и данных задания.
     enum class StopCause(val advice: String, private val block: String? = null) {
         CONTROL("Контроль не сошёлся. Проверь условие и открытые примеры. Для новой проверки нужен новый контроль."),
+        EXPERIMENT("Не удалось подтвердить дополнительный пример. Программу не выдал."),
         IMAGE("Не удалось сверить Песочницу. Проверь комплект файлов перед новым заказом."),
         SOURCE("Не смог подтвердить исходную версию. Проверь выбранную папку и исходники."),
         LIMIT("Время серии истекло. Сверь исходную версию перед новым планом."),
@@ -38,7 +39,7 @@ internal class OrderJournal(private val directory: Path) {
         FALCON_PLACEMENT("Не подтвердил выполнение основных операций модели на RTX 3060.", "BLOCKED PLACEMENT");
 
         fun fits(kind: Kind, probes: Int) = when (this) {
-            CONTROL -> kind.delivery && probes == kind.probes
+            CONTROL, EXPERIMENT -> kind.delivery && probes == kind.probes
             SOURCE -> kind == Kind.REPAIR
             LIMIT -> kind.delivery
             IMAGE -> probes < kind.probes
@@ -50,6 +51,7 @@ internal class OrderJournal(private val directory: Path) {
             fun falcon(reply: String) = values().firstOrNull { it.block == reply }
             fun from(error: Exception): StopCause? = when (error) {
                 is ControlMismatch -> CONTROL
+                is ExperimentMismatch -> EXPERIMENT
                 is ImageMismatch -> IMAGE
                 is OriginalMismatch -> SOURCE
                 is SeriesTimeout -> LIMIT
@@ -129,21 +131,25 @@ internal class OrderJournal(private val directory: Path) {
         private val start = System.nanoTime()
         private var prefix = ByteArray(0)
         private var calculation: VerifiedCalculation? = null
-
         private var source: Original? = null
+        private var experiment: FormulaExperiment? = null
 
-        @Synchronized fun verified(result: VerifiedCalculation, original: Original?) {
+        @Synchronized fun experimentReport() = checkNotNull(experiment).report
+
+        @Synchronized fun verified(result: VerifiedCalculation, original: Original?, study: FormulaExperiment) {
             check(kind.delivery && (kind == Kind.REPAIR) == (original != null))
             check(result.parent == original?.revision)
             append("VERIFIED")
             calculation = result
             source = original
+            experiment = study
         }
 
         // Из чтения файла после перезапуска нельзя получить право на выдачу.
-        @Synchronized fun requireDelivery(result: VerifiedCalculation, original: Original? = null) {
+        @Synchronized fun requireDelivery(result: VerifiedCalculation, original: Original? = null): FormulaExperiment {
             check(stage.event in setOf("VERIFIED", "HELD") && result === calculation && original === source)
             checkSource()
+            return checkNotNull(experiment)
         }
 
         // Вызывается до подготовки каталога и ещё раз перед переносом.
@@ -196,6 +202,7 @@ internal class OrderJournal(private val directory: Path) {
             if (stage.event !in setOf("VERIFIED", "HELD", "SAVING")) {
                 calculation = null
                 source = null
+                experiment = null
             }
         }
     }

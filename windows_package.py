@@ -35,7 +35,7 @@ def check_probes(root, kotlin, env, jars):
                     "-Xfriend-paths=" + str(core), "-cp", cp, "-d", probe,
                     start.ROOT / "tests/HistoryProbe.kt",
                     start.ROOT / "tests/WindowsProbe.kt", start.ROOT / "tests/WindowsRevision.kt",
-                    start.ROOT / "tests/WindowsSpectrum.kt",
+                    start.ROOT / "tests/WindowsSpectrum.kt", start.ROOT / "tests/ExperimentProbe.kt",
                     start.ROOT / "communication/Receipt.kt", start.ROOT / "communication/OrderProbe.kt"],
                    env=env, check=True, timeout=120)
     subprocess.run(["java", "-Xmx384m", "-Dfile.encoding=UTF-8", "-cp", cp + os.pathsep + str(probe),

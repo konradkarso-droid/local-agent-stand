@@ -57,7 +57,10 @@ internal fun checkRevisionChange(root: Path) {
     val hold = directory.resolve("Прежняя версия")
     val first = directory.resolve("Calculator-" + ticket.id.take(8))
     val writer = ChainProcess(continuation = ticket)
-    ticket.requireDelivery(copy, original)
+    val comparison = ticket.requireDelivery(copy, original)
+    check(comparison.rival === original.state.formula && "оригинала" in comparison.report)
+    check(comparison.trial.expected != comparison.rivalAnswer && comparison.rivalAnswer ==
+        original.state.formula.plan.run(comparison.trial.inputs))
     Files.move(original.folder, hold)
     Files.move(other.folder, original.folder)
     try {
@@ -84,7 +87,9 @@ internal fun checkRevisionChange(root: Path) {
     check(runCatching { cancelled.requireDelivery(pending, original) }.isFailure)
     val ready = directory.resolve("После восстановления")
     Files.createDirectory(ready)
+    check(ticket.requireDelivery(copy, original) === comparison)
     val result = Delivery.save(copy, ready, ChainProcess(continuation = ticket), original)
+    check(runCatching { ticket.experimentReport() }.isFailure)
     val saved = Original.read(result)
     checkHistory(original.folder, result, history)
     check(saved.state.parent == original.revision && saved.state.formula.value(listOf(6, 2, 8, 1)) == 22)
