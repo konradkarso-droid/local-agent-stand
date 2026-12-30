@@ -14,6 +14,24 @@ import javax.swing.*
 /** A reference to the selected snapshot, never copied to the order journal or the model. */
 internal data class MemoryLink(val file: Path, val sha: String, val counts: String)
 
+/** Только код и номер схемы. Содержимое файла и вывод Python в ошибки не попадают. */
+internal class MemoryRefusal(private val reason: String, private val version: Int?) : Exception() {
+    fun explain(skin: Skin) = with(skin) {
+        val prefix = version?.let { "v$it · " }.orEmpty()
+        prefix + when (reason) {
+            "version" -> t("Поддерживаются версии памяти 36, 37 и 38.", "Supported memory versions are 36, 37 and 38.")
+            "schema" -> t("Таблицы или поля не соответствуют версии памяти.", "Tables or columns do not match this memory version.")
+            "journal" -> t("Рядом есть WAL, SHM или журнал. Выберите отдельную закрытую выгрузку.",
+                "A WAL, SHM or journal is present. Select a standalone, closed export.")
+            "changed" -> t("Файл изменился. Поиск отключён. Проверьте копию заново.",
+                "The file changed. Search disconnected. Verify the copy again.")
+            "integrity" -> t("Не удалось проверить целостность SQLite.", "SQLite integrity check could not be completed.")
+            else -> t("Нужна отдельная локальная копия .db до 1 ГиБ и комплект Windows.",
+                "Use a standalone local .db file up to 1 GiB and the Windows package.")
+        }
+    }
+}
+
 /** One click authorises one fixed local reader. Only data goes through stdin.
  * The selected directory is never used for code, working directory or imports. */
 internal class MemoryRead(private val file: Path, private val sha: String?, private val query: String) {
@@ -41,7 +59,7 @@ internal class MemoryRead(private val file: Path, private val sha: String?, priv
         check(ActionGate.evaluate(request, authorization = grant).result == GateResult.ALLOW)
         val proc = ProcessBuilder(root.resolve("runtime/python.exe").toString(),
             "-I", "-B", "-S", "-X", "utf8", root.resolve("windows_memory.py").toString())
-            .directory(root.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+            .directory(root.toFile()).redirectErrorStream(true).start()
         running = proc
         try {
             check(!stopped)
@@ -52,10 +70,13 @@ internal class MemoryRead(private val file: Path, private val sha: String?, priv
             proc.outputStream.bufferedWriter(Charsets.UTF_8).use {
                 it.write(JSONArray().put(file.toString()).put(sha ?: JSONObject.NULL).put(query).toString())
             }
-            check(proc.waitFor(60, TimeUnit.SECONDS) && proc.exitValue() == 0 && !stopped)
+            check(proc.waitFor(60, TimeUnit.SECONDS) && !stopped)
             val data = output.get(2, TimeUnit.SECONDS)
             require(data.size in 1..limit)
             return JSONObject(data.toString(Charsets.UTF_8)).also {
+                if (proc.exitValue() == 2) throw MemoryRefusal(it.optString("reason"),
+                    if (it.isNull("version")) null else it.getInt("version"))
+                check(proc.exitValue() == 0 && it.getInt("version") in 36..38)
                 val digest = it.getString("sha")
                 require(digest.matches(Regex("[a-f0-9]{64}")) && (sha == null || sha == digest))
                 require(it.getJSONArray("rows").length() <= if (sha == null) 0 else 10)
@@ -91,12 +112,10 @@ internal class MemoryWizard {
                 reader.cancel()
                 return null
             }
-            return try { worker.get() } catch (_: Exception) {
+            return try { worker.get() } catch (failure: Exception) {
                 if (sha != null) link = null
-                JOptionPane.showMessageDialog(parent, t(
-                    "Не удалось сверить файл или запустить локальное чтение. Нужна отдельная копия базы памяти v36 без WAL и комплект Windows. Сделайте свежую выгрузку.",
-                    "Could not verify or read the file. Use a fresh standalone v36 memory export without WAL and the Windows package."),
-                    title, JOptionPane.WARNING_MESSAGE)
+                val refusal = failure.cause as? MemoryRefusal ?: MemoryRefusal("snapshot", null)
+                JOptionPane.showMessageDialog(parent, refusal.explain(skin), title, JOptionPane.WARNING_MESSAGE)
                 null
             }
         }
@@ -150,7 +169,7 @@ internal class MemoryWizard {
         val file = chooser.selectedFile.toPath()
         val preview = read(file) ?: return@with
         val sha = preview.getString("sha")
-        val counts = listOf("${file.fileName}   ·   v36", "SHA-256  $sha", "",
+        val counts = listOf("${file.fileName}   ·   v${preview.getInt("version")}", "SHA-256  $sha", "",
             t("Записей", "Entries") + "   " + preview.getLong("entries"),
             t("Вердиктов", "Verdicts") + "   " + preview.getLong("verdicts"),
             t("Вердиктов без одной или обеих записей", "Verdicts missing records") + "   " + preview.getLong("missing")
