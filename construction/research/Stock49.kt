@@ -73,7 +73,7 @@ private fun candidate(text: String): String? {
 
 fun main() {
     val goal = "Создай приложение для учёта материалов на компьютере, приход и списание, запрет ухода в минус"
-    val result = Regex(""" = ([0-9]+)""")
+    val result = Regex("""(?: = |После отказа должно остаться )([0-9]+)""")
     for (sample in generateSequence(::readLine)) {
         val plan = ApplicationPlan.design(goal, sample, words)
         val review = checkNotNull(plan.review)
