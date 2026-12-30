@@ -41,6 +41,11 @@
   После «скорость 60 км/ч, путь 120 км» на вопрос о времени можно ответить
   «Два». Предполагаются постоянная скорость и часы, пересчёта минут нет.
 
+Оба значения можно назвать вместе. Например, «взяли 15 штук по 34 рубля,
+получилось 510 рублей» или «ехали 11 часов со скоростью 24 км/ч,
+проехали 264 км». Укажи обе единицы. Скидка, остановка, отрицание
+или лишняя цена требуют уточнения.
+
 Эти проверки работают без модели. При отсутствии загруженных векторов и
 словаря словоформ используются явные подписи полей и словарь числительных.
 Общий с телефоном [код диалога][mobile] закреплён отдельно от
@@ -144,8 +149,8 @@ python3 "$stand/start.py" --forge
 Незавершённый заказ имеет статус `unknown`. Это не разрешение начать заново.
 У старых заказов и в отдельном режиме остаётся общая квитанция без шагов JVM.
 
-[plan]: https://github.com/konradkarso-droid/agent-mobile/blob/f50ac206c79334fbcbfa3aae21686fdafe192688/PLAN.md#связка-на-пк-d01
-[mobile]: https://github.com/konradkarso-droid/agent-mobile/tree/f50ac206c79334fbcbfa3aae21686fdafe192688
+[plan]: https://github.com/konradkarso-droid/agent-mobile/blob/0914f31efba91038309a547b111f5576e6936daa/PLAN.md#связка-на-пк-d01
+[mobile]: https://github.com/konradkarso-droid/agent-mobile/tree/0914f31efba91038309a547b111f5576e6936daa
 [tools]: https://github.com/konradkarso-droid/agent-mobile/tree/11e78231774be0471c3d6cb3261f4110f1198052
 [sandbox]: https://github.com/konradkarso-droid/Sandbox/tree/c9b6e1001f5e7f5255969930fe6d5caa37516eba
 

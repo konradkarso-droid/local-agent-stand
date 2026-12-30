@@ -110,6 +110,25 @@ class CoreTest(unittest.TestCase):
             self.assertIsNone(self.core.mode)
             self.assertIsNone(self.core.pending)
 
+    def _linked_inputs(self, goal, inputs, wrong, fixed, calculation, probe):
+        for text, op, part in (
+                ("Создай приложение для расчёта " + goal, "question", "Черновик проекта"),
+                (f"Например, {inputs}, {wrong}", "question", calculation),
+                (fixed, "plan", probe)):
+            reply = self.core.exchange(dict(op="turn", text=text))
+            self.assertEqual(op, reply["op"])
+            self.assertIn(part, reply["message"])
+            self.assertIsNone(self.core.mode)
+            self.assertIsNone(self.core.pending)
+
+    def test_linked_price_survives_correction(self):
+        self._linked_inputs("стоимости покупки по цене и количеству", "взяли 15 штук по 34 рубля",
+                            "получилось 511 рублей", "Итог 510 руб", "34 × 15 = 510", "При цене 34 руб")
+
+    def test_linked_speed_survives_correction(self):
+        self._linked_inputs("расстояния по скорости и времени", "ехали 11 часов со скоростью 24 км/ч",
+                            "проехали 265 км", "Путь 264 км", "24 × 11 = 264", "При скорости 24 км/ч")
+
     def test_trip_example_needs_consistent_units(self):
         for line, op, part in (
                 ("Создай приложение для расчёта расстояния по скорости и времени", "question", "Расчёт расстояния"),
