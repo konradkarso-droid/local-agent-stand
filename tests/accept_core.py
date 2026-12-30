@@ -43,7 +43,7 @@ class CoreTest(unittest.TestCase):
         # Временный стенд с настоящим журналом, но без исполняющего компонента.
         # Ни обращения к модели, ни построения фиктивного успешного отчёта.
         root = self.db.path.parent
-        source = desktop.start.STATE / ("forge-" + core_setup.REVISION)
+        source = desktop.start.STATE / ("forge-" + forge_setup.REVISION)
         sys.path.insert(0, str(source / forge_setup.DESKTOP))
         self.addCleanup(sys.path.pop, 0)
         import alexander_session
@@ -65,6 +65,26 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(answer["op"], "question")
         self.assertIn("Черновик проекта", answer["message"])
         self.assertIsNone(self.core.pending)
+
+    def test_stock_example_is_checked_before_any_order(self):
+        def answer(text, expected):
+            row = self.core.exchange(dict(op="turn", text=text))
+            self.assertEqual(row["op"], expected)
+            self.assertIsNone(self.core.pending)
+            self.assertIsNone(self.core.mode)
+            return row["message"]
+
+        goal = ("Создай приложение для учёта расходов материалов на компьютере, "
+                "приход и списание, остаток, не допускай ухода в минус")
+        self.assertIn("Расчёт остатка", answer(goal, "question"))
+        sample = answer("Например, пришло 12, списали 5, осталось 17", "question")
+        self.assertIn("Сколько было", sample)
+        mismatch = answer("0", "question")
+        self.assertIn("0 + 12 − 5 = 7", mismatch)
+        self.assertNotIn("Твой пример", mismatch)
+        result = answer("Осталось 7", "plan")
+        self.assertIn("При остатке 7 запросить списание 8", result)
+        self.assertNotIn("17", result)
 
     def test_no_negative_request(self):
         self.assertFalse(self.core.discuss(lambda _: "Не делай калькулятор", print))

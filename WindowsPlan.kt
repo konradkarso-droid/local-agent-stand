@@ -606,6 +606,17 @@ private fun smokeTest() {
     check(single.consume() == """["INT1",7,[["MULTIPLY",2]]]""")
     check(runCatching { single.consume() }.isFailure)
     val panel = Window { error("No live journal during a preview") }
+    fun stockTurn(line: String): String {
+        panel.field.text = line
+        panel.field.postActionEvent()
+        return panel.log.text.substringAfterLast("Александр")
+    }
+    check("Сколько было" in stockTurn("Создай приложение для учёта материалов на компьютере, " +
+        "не допускай ухода в минус, например, пришло 12, списали 5, осталось 17"))
+    check("0 + 12 − 5 = 7" in stockTurn("0"))
+    val corrected = stockTurn("Осталось 7")
+    check("При остатке 7 запросить списание 8" in corrected && "17" !in corrected)
+    panel.reset.doClick()
     panel.field.text = "Создай приложение для заметок на компьютере"
     panel.field.postActionEvent()
     check("Черновик проекта" in panel.log.text && "Приведи один пример" in panel.log.text)

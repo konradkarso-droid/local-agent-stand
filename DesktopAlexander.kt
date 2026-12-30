@@ -7,6 +7,7 @@ import com.uroboros.safety.SafetyZoneSource
 import com.uroboros.search.SearchIntent
 import com.uroboros.util.TextFold
 import com.uroboros.will.*
+import com.uroboros.will.forge.StockReview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -32,9 +33,14 @@ private val veto = Regex("""[?;:.«»"“”<>\n`]|(?<!\p{L})(?:не|нет|ес
 /** Отбираем только виды работ из D01. Это выбор следующего вопроса, без права на запуск. */
 internal fun direction(text: String): String {
     val line = TextFold.fold(text.trim()).trimEnd('!', '.')
-    if (text.length !in 1..1600 || veto.containsMatchIn(line) || SearchIntent.hasLink(text) ||
+    if (text.length !in 1..1600 || SearchIntent.hasLink(text) ||
         !CuriosityFollowUp.ownSpeech(text)) return "stop"
-    if (ChatTaskPlan.applicationRequest(line)) return "project"
+    // В описании журнала «не допускай ухода в минус» относится к списанию.
+    // Исключение ведёт только в обсуждение проекта. Любой другой запрет сохраняется.
+    if (ChatTaskPlan.applicationRequest(line)) {
+        return if (veto.containsMatchIn(StockReview.withoutStockRule(line))) "stop" else "project"
+    }
+    if (veto.containsMatchIn(line)) return "stop"
     val words = token.findAll(line).map { it.value }.toList().dropWhile { it in SentenceKind.LEAD_INS }
     val verb = words.firstOrNull() ?: return "ask"
     val subject = words.drop(1).dropWhile { it in setOf("мне", "пожалуйста", "простой", "простую") }
@@ -141,6 +147,12 @@ fun main(args: Array<String>) = runBlocking {
         check(direction("Исправь калькулятор") == "review")
         check(direction("Не делай калькулятор") == "stop")
         check(direction("Создай приложение для заметок") == "project")
+        val stock = "Создай приложение для учёта материалов, не допускай ухода в минус"
+        check(direction(stock) == "project")
+        check(direction("Не $stock") == "stop")
+        check(direction("$stock, не создавай приложение") == "stop")
+        check(direction("$stock, стоп") == "stop")
+        check(direction("Сделай калькулятор, не допускай ухода в минус") == "stop")
         println("ALEXANDER-1")
         return@runBlocking
     }
