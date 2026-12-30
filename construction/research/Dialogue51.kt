@@ -70,7 +70,7 @@ fun main() {
         scenario("missing") {
             waitFor(trip)
             waitFor("Например, $drive", "расстояние")
-            accept(trip, "$n", "например, $drive, расстояние $n".removePrefix("например, "))
+            accept(trip, "$n", "$drive, расстояние $n")
         }
     }
     println(scores)
