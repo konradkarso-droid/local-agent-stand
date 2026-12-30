@@ -18,3 +18,11 @@ class Roles(unittest.TestCase):
 
     def test_words(self):
         self.assertEqual(read('T','время два часа, скорость сорок два км/ч, путь 84').value,84)
+
+    def test_two_items(self):
+        for d,t in [('B','купили 2 груши и 4 яблока, цена 5 руб, всего 30 руб'),
+                    ('S','было 3 кг риса, поступило 5 кг соли, списали 2 кг, итог 6 кг')]:
+            self.assertIsNone(read(d,t))
+
+    def test_cancel(self):
+        self.assertIsNone(read('B','взяли 5 шт, отмена, цена 2 руб, итог 10 руб'))
