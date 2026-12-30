@@ -99,6 +99,20 @@ class CoreTest(unittest.TestCase):
             self.assertIsNone(self.core.pending)
             self.assertIsNone(self.core.mode)
 
+    def test_stock_labels_can_follow_the_quantity_without_reordering_events(self):
+        for text, op, part in (
+                ("Создай приложение для учёта материалов, приход и списание, запрет ухода в минус",
+                 "question", "Расчёт остатка"),
+                ("Например, в наличии 9 шт, попытались списать 11 шт, 8 шт получили, итог 6 шт",
+                 "question", "отказ списать 11"),
+                ("9 шт было, 8 шт получили, 11 шт выдали, остаток 6 шт",
+                 "plan", "9 шт было, 8 шт получили, 11 шт выдали, остаток 6 шт")):
+            reply = self.core.exchange(dict(op="turn", text=text))
+            self.assertEqual(op, reply["op"])
+            self.assertIn(part, reply["message"])
+            self.assertIsNone(self.core.mode)
+            self.assertIsNone(self.core.pending)
+
     def test_equation_with_reordered_fields_is_only_a_draft(self):
         for line, op, part in (
                 ("Создай приложение для учёта материалов", "question", "Расчёт остатка"),
