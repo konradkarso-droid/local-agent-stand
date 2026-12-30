@@ -86,6 +86,19 @@ class CoreTest(unittest.TestCase):
         self.assertIn("При остатке 7 запросить списание 8", result)
         self.assertNotIn("17", result)
 
+    def test_stock_refusal_before_arrival_is_preserved_in_plan(self):
+        for text, op, part in (
+                ("Создай приложение для учёта материалов на компьютере, "
+                 "приход и списание, остаток, не допускай ухода в минус", "question", "Расчёт остатка"),
+                ("Например, было 9, попытались списать 11, пришло 8, осталось 6",
+                 "question", "9 − 0 (отказ списать 11) + 8 = 17"),
+                ("Осталось 17", "plan", "попытались списать 11, пришло 8, Осталось 17")):
+            reply = self.core.exchange(dict(op="turn", text=text))
+            self.assertEqual(op, reply["op"])
+            self.assertIn(part, reply["message"])
+            self.assertIsNone(self.core.pending)
+            self.assertIsNone(self.core.mode)
+
     def test_equation_with_reordered_fields_is_only_a_draft(self):
         for line, op, part in (
                 ("Создай приложение для учёта материалов", "question", "Расчёт остатка"),

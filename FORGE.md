@@ -25,7 +25,10 @@
 
 Для одного товара можно написать «пришло 42, было 19, списали 13,
 осталось 48» или «19 + 42 − 13 = 48». Место начального остатка можно
-менять. Если списание указано до прихода, Александр запросит уточнение.
+менять. При запрете минуса «было 9, попытались списать 11, пришло 8»
+даёт 17 после отказа. Если поменять операции местами, останется 6.
+«Списали 11» при наличии 9 требует уточнения. При повторном приходе
+или списании добавь «затем» или «потом», чтобы отличить его от дубля.
 Принимаются целые неотрицательные величины, в том числе числа от нуля до
 ста прописью. Смешанные единицы и дробные значения требуют уточнения.
 
@@ -141,8 +144,8 @@ python3 "$stand/start.py" --forge
 Незавершённый заказ имеет статус `unknown`. Это не разрешение начать заново.
 У старых заказов и в отдельном режиме остаётся общая квитанция без шагов JVM.
 
-[plan]: https://github.com/konradkarso-droid/agent-mobile/blob/034df41d9d91c27c11e81dbfca0bdebd2315b76b/PLAN.md#связка-на-пк-d01
-[mobile]: https://github.com/konradkarso-droid/agent-mobile/tree/034df41d9d91c27c11e81dbfca0bdebd2315b76b
+[plan]: https://github.com/konradkarso-droid/agent-mobile/blob/f50ac206c79334fbcbfa3aae21686fdafe192688/PLAN.md#связка-на-пк-d01
+[mobile]: https://github.com/konradkarso-droid/agent-mobile/tree/f50ac206c79334fbcbfa3aae21686fdafe192688
 [tools]: https://github.com/konradkarso-droid/agent-mobile/tree/11e78231774be0471c3d6cb3261f4110f1198052
 [sandbox]: https://github.com/konradkarso-droid/Sandbox/tree/c9b6e1001f5e7f5255969930fe6d5caa37516eba
 
