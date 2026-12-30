@@ -7,7 +7,7 @@ from dataclasses import dataclass
 class ReplyProfile:
     context: int = 8192
     ceiling: int = 512
-    timeout: int = 300
+    transport_timeout: int = 300  # Передача запроса и поручения телефона.
 
     def limit(self, requested):
         if type(requested) is not int or requested < 1:

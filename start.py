@@ -16,6 +16,7 @@ CHECKOUT = STATE / "Sandbox"
 UPSTREAM = "https://github.com/konradkarso-droid/Sandbox.git"
 REVISION = "eff731c6aa18f601dc97bdb373b2f96d2999c8e0"
 PATCH = ROOT / "sandbox-stand.patch"
+CHAT_PATCH = ROOT / "sandbox-chat.patch"
 
 
 def git(checkout, *args, capture=False):
@@ -52,8 +53,18 @@ def prepare(*, install=True):
                    .strip().splitlines())
     staged = set(git(CHECKOUT, "diff", "--cached", "--numstat", capture=True)
                  .strip().splitlines())
-    if staged != expected:
-        raise RuntimeError("Рабочая копия Sandbox содержит другие установочные изменения.")
+    # Старые установки содержат только основной патч. Сначала проверяем его
+    # и отсутствие чужих изменений. Проверка без установки ничего не пишет.
+    if staged == expected:
+        if not install:
+            return CHECKOUT / "prostranstvo"
+        git(CHECKOUT, "apply", "--index", str(CHAT_PATCH))
+    else:
+        expected.update(git(CHECKOUT, "apply", "--numstat", str(CHAT_PATCH), capture=True)
+                        .strip().splitlines())
+        if staged != expected:
+            raise RuntimeError("Рабочая копия Sandbox содержит другие установочные изменения.")
+    git(CHECKOUT, "apply", "--reverse", "--check", "--index", str(CHAT_PATCH), capture=True)
     return CHECKOUT / "prostranstvo"
 
 
