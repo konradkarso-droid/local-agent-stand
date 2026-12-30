@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import ExitStack
+from functools import partial
 import hashlib
 from hmac import compare_digest
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -182,6 +183,11 @@ def sandbox_command(boundary, model, worker):
     return argv
 
 
+def channels(link):
+    # Один процесс GGUF на оба канала. Режим ожидания принадлежит вызову.
+    return partial(link.ask, wait_for_reply=True), partial(link.ask, include_queue=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("link", help="Публичная ссылка Hugging Face, использованная при загрузке GGUF")
@@ -219,22 +225,23 @@ def main():
             staging = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix="local-gguf-")))
             verified = weights.stage_local(model, staging, reference)
             worker = Path(__file__).with_name("model_worker.py")
-            link = ModelLink(sandbox_command(model_sandbox, verified, worker), timeout=DESKTOP.timeout,
+            link = ModelLink(sandbox_command(model_sandbox, verified, worker), timeout=DESKTOP.transport_timeout,
                              isolated=True, sandboxed=True)
             def close_model():
                 if not link.dead:
                     link.close(force=True)
 
             resources.callback(close_model)
+            local_ask, phone_ask = channels(link)
             key = secrets.token_urlsafe(24)
             journal = Journal(start.STATE / "journal.sqlite3")
             server = resources.enter_context(HTTPServer(("127.0.0.1", args.port),
-                                                         make_handler(key, link.ask, args.calls, journal)))
+                                                         make_handler(key, local_ask, args.calls, journal)))
             print(f"Адрес OpenAI Chat: http://127.0.0.1:{args.port}/v1\n"
                   f"Модель: {MODEL_ID}\nКлюч: {key}\nОстановить: Ctrl+C", flush=True)
             if args.phone_bind:
                 from phone_bridge import start_phone
-                start_phone(resources, args.phone_bind, args.phone_port, start.STATE, link.ask, args.calls)
+                start_phone(resources, args.phone_bind, args.phone_port, start.STATE, phone_ask, args.calls)
                 resources.callback(close_model)
             server.serve_forever()
     except KeyboardInterrupt:

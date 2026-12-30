@@ -1,0 +1,47 @@
+diff --git a/prostranstvo/sandbox/model9.py b/prostranstvo/sandbox/model9.py
+index 5ebb2a1..6e7fbf3 100644
+--- a/prostranstvo/sandbox/model9.py
++++ b/prostranstvo/sandbox/model9.py
+@@ -120,3 +120,7 @@ MODEL_LINE_LIMIT = 16 * 1024
+
+-def _wait(sel, deadline: float) -> None:
++def _wait(sel, deadline: float | None) -> None:
++    if deadline is None:
++        while not sel.select():
++            pass
++        return
+     remaining = deadline - time.monotonic()
+@@ -138,3 +142,3 @@ def _write(fd: int, data: bytes, deadline: float) -> None:
+
+-def _line(fd: int, deadline: float, limit: int) -> bytes:
++def _line(fd: int, deadline: float | None, limit: int) -> bytes:
+     line = bytearray()
+@@ -184,13 +188,17 @@ class ModelLink:
+
+-    def ask(self, question: bytes, limit: int) -> bytes | None:
++    def ask(self, question: bytes, limit: int, *, wait_for_reply=False, include_queue=False) -> bytes | None:
+         """Ответ не длиннее limit; None — модель не ответила в срок или
+         процесс умер. Тогда процесс убит, и дальше переходник молчит."""
+-        with self._lock:
+-            if self.dead:
++        # Долгий местный ответ не должен удерживать поручение телефона в очереди.
++        queued = time.monotonic() + self.timeout if include_queue else None
++        if not self._lock.acquire(timeout=self.timeout if include_queue else -1):
++            return None
++        try:
++            if self.dead or (queued is not None and time.monotonic() >= queued):
+                 return None
+             line = json.dumps({"q": base64.b64encode(question).decode(), "max": limit}).encode() + b"\n"
+-            deadline = time.monotonic() + self.timeout
++            deadline = queued if queued is not None else time.monotonic() + self.timeout
+             try:
+                 _write(self.proc.stdin.fileno(), line, deadline)
+-                reply = _line(self.proc.stdout.fileno(), deadline, MODEL_LINE_LIMIT)
++                reply = _line(self.proc.stdout.fileno(), None if wait_for_reply else deadline, MODEL_LINE_LIMIT)
+                 a = base64.b64decode(json.loads(reply)["a"], validate=True)
+@@ -199,3 +207,5 @@ class ModelLink:
+             return a[:limit]
++        finally:
++            self._lock.release()
+
+     def _die(self) -> None:
