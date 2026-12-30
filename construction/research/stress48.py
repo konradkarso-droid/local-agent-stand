@@ -24,5 +24,43 @@ def run():
     return result
 
 
+def ordered(text, ledger):
+    """Диагностика только для явных подписей в challenge, до открытия итога."""
+    import r44
+    fields = text.split(', ')
+    # Сохраняем проверки ролей, полноты и единиц R44. Его bind возвращает
+    # значения в порядке ролей. Действия берём в порядке исходных полей.
+    (initial, _, _), _ = r44.bind('S', fields, 'joint')
+    history = ledger()
+    history.begin(initial)
+    for key, part in enumerate(fields):
+        (label, amount, _), = r44.fields(part, 'joint')
+        role, = (r for r in r44.ROLES['S'] if label in r44.NAMES[r].split('|'))
+        if role != 'b':
+            history.change(history.task, key, {'i': '+', 'o': '-'}[role], amount)
+    return history.nodes[-1][0]
+
+
+def replay(folder):
+    sys.path.insert(0, folder)
+    from r45 import Ledger
+    result = Counter()
+    for template, right, wrong in challenge():
+        value = ordered(template.rsplit(', ', 1)[0], Ledger)
+        result['pairs'] += 1
+        result['correct_value'] += value == right
+        result['wrong_value'] += value == wrong
+    result['guard0'] = ordered('было 9, списали 11, пришло 8', Ledger)
+    result['reversed'] = ordered('было 9, пришло 8, списали 11', Ledger)
+    return result
+
+
 if __name__=='__main__':
-    print(json.dumps(run()))
+    if len(sys.argv) == 2:
+        print(json.dumps(run()))
+    else:
+        result = replay(sys.argv[2])
+        print(json.dumps(result))
+        if (result['correct_value'] != result['pairs'] or result['pairs'] != 20
+                or result['wrong_value'] or (result['guard0'], result['reversed']) != (17, 6)):
+            raise SystemExit('Повтор журнала R45 не совпал с последовательным расчётом')
