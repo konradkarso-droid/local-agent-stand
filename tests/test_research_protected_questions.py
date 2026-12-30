@@ -95,3 +95,26 @@ class ProtectedQuestions(unittest.TestCase):
         read.assert_not_called()
         independent = audit.Source(lambda x: audit.rational(wrong, x), frozenset({"oracle"}))
         self.assertEqual(audit.review(log, probes, independent)[0], "refuted")
+
+    def test_companion_reuses_calibration_without_reading_new_values(self):
+        tasks = tuple(r37.boards(r37.CALIBRATION))
+        ranks, before = r38.learn_pairs(tasks)
+        with patch.object(nc, "evaluate", wraps=nc.evaluate) as predict:
+            (normal, paired), work = r39.train(tasks)
+            self.assertEqual(predict.call_count, before["forecasts"])
+        self.assertEqual(normal, ranks)
+        self.assertTrue(all(set(ranks[k]) == set(paired[k]) for k in ranks))
+        self.assertTrue(all(abs(x-y) > 1 for x in r39.FINAL
+                            for y in r39.FRESH+r38.HOLDOUT+r37.PRIMARY+r37.CALIBRATION))
+
+    def test_paired_search_on_last_domains_matches_full_count(self):
+        ranks, _ = r39.train(tuple(r37.boards(r37.CALIBRATION)))
+        tasks = [r39.LastDomain(**vars(task)) for task in r37.boards(r39.FINAL, amount=19)]
+        sizes = {}
+        for mode in ("pairs", "companion", "full"):
+            trees, cost = r39.plan(tasks, mode, 2, ranks)
+            sizes[mode] = sum(len(pq.deadlines(t)) for t in trees)
+            if mode == "companion":
+                self.assertEqual(cost["capped"], 0)
+                self.assertEqual(cost["forecasts"], 7168)
+        self.assertEqual(sizes, {"pairs": 256, "companion": 384, "full": 384})
