@@ -30,7 +30,7 @@ private class Planning {
         }
         ChatTaskPlan.projectDiscussion(text)?.let {
             clear()
-            return ApplicationPlan.design(it).describe()
+            return ApplicationPlan.design(it, lexicon = ProjectWords()).describe()
         }
         val project = ChatTaskPlan.applicationRequest(text)
         if (!project && !session.active) {
