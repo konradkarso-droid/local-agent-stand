@@ -66,13 +66,52 @@ def adjudicate(choice,claim):
     return ('accept' if claim==n else 'conflict'),n
 
 
-def run():
+def protected(rows, budget):
+    """Повтор на планировщике R39. До открытия ответа сохраняем сроки R46."""
+    from construction.research import protected_questions as pq, number_questions as nq
+
+    def convert(tree, group):
+        q, children = tree
+        if q is None:
+            return nq.Node(group)
+        return nq.Node(group, q, tuple(
+            (v, convert(child, tuple(p for p in group if p[q] == v)))
+            for v, child in children.items()))
+
+    def unpack(node):
+        if node.point is None:
+            return None, node.models
+        return node.point, {v: unpack(child) for v, child in node.branches}
+
+    initial, cost = build(rows, 'first', budget)
+    if initial[0] is None:
+        return initial, cost
+    work = Counter()
+    due = pq.deadlines(convert(initial, rows))
+
+    def split(group, q):
+        groups = defaultdict(list)
+        for p in group:
+            work['forecasts'] += 1
+            groups[p[q]].append(p)
+        return tuple((v, tuple(chunk)) for v, chunk in groups.items())
+
+    candidate = pq.search(rows, range(3), split, budget, due, work, None)
+    cost += work['forecasts']
+    if candidate is not None:
+        dates = pq.deadlines(candidate)
+        if all(dates.get(p, budget+1) <= date for p, date in due.items()):
+            return unpack(candidate), cost
+    return initial, cost
+
+
+def run(modes=('rewrite','first','split')):
     totals={}
     for budget in range(3):
-        for mode in ('rewrite','first','split'):
+        for mode in modes:
             c=Counter()
             for j,rows in enumerate(BOARDS):
-                tree,cost=build(rows,mode,budget)
+                tree,cost=protected(rows,budget) if mode=='protected' else build(rows,mode,budget)
                 c['forecasts']+=cost
                 for p in rows:
                     for situation in ('clear','partial','silent'):
@@ -101,7 +140,7 @@ def run():
                         c['extra']+=max(0,len(path)-min(
                             (len(cols) for k in range(4) for cols in combinations(range(3),k)
                              if all(p==r or any(r[t]!=p[t] for t in cols) for r in rows)),default=3))
-                        if mode=='split':
+                        if mode in ('split','protected'):
                             ref,refpath,_=solve(build(rows,'first',budget)[0],reply)
                             if ref==p and (choice!=p or len(path)>len(refpath)):
                                 c['deadline']+=1

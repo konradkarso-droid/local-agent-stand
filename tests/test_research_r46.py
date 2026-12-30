@@ -17,3 +17,11 @@ class Questions(unittest.TestCase):
         for k,r in run().items():
             self.assertLessEqual(r['questions'],int(k[0])*r['pairs'])
             self.assertFalse(r['false'] or r['cycles'] or r['wrong_role'])
+
+    def test_prior_deadlines(self):
+        counts = run(('protected',))
+        for budget, solved, questions in [(0, 3, 0), (1, 13, 45), (2, 29, 69)]:
+            row = counts[f'{budget}-protected']
+            self.assertEqual((row['ok'], row['questions']), (solved, questions))
+            for label in ('deadline', 'false', 'wrong_role', 'cycles', 'early'):
+                self.assertEqual(row[label], 0, label)
