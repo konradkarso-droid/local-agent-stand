@@ -14,7 +14,9 @@ ROOT = Path(__file__).resolve().parent
 STATE = ROOT / ".stand"
 CHECKOUT = STATE / "Sandbox"
 UPSTREAM = "https://github.com/konradkarso-droid/Sandbox.git"
-REVISION = "eff731c6aa18f601dc97bdb373b2f96d2999c8e0"
+# Изменено для часового. Не перезаписываем прежние установки и журналы.
+REVISION = "c9b6e1001f5e7f5255969930fe6d5caa37516eba"
+LEGACY_REVISION = "eff731c6aa18f601dc97bdb373b2f96d2999c8e0"
 PATCH = ROOT / "sandbox-stand.patch"
 CHAT_PATCH = ROOT / "sandbox-chat.patch"
 
@@ -43,7 +45,10 @@ def prepare(*, install=True):
             incoming.rename(CHECKOUT)
 
     head = git(CHECKOUT, "rev-parse", "HEAD", capture=True).strip()
-    if head != REVISION:
+    if head == LEGACY_REVISION:
+        print("Прежняя установка Sandbox без часового. Для нового экрана подготовьте стенд в отдельной папке.",
+              file=sys.stderr)
+    elif head != REVISION:
         raise RuntimeError("Рабочая копия Sandbox изменилась. Сохраните данные перед переустановкой.")
     if (git(CHECKOUT, "diff", "--name-only", capture=True).strip()
             or git(CHECKOUT, "ls-files", "--others", "--exclude-standard", capture=True).strip()):
@@ -112,7 +117,7 @@ def main():
             return forge_setup.launch(install=not args.check_forge, chat=args.forge)
         source = prepare()
         if args.prepare:
-            print(f"Подготовлена Sandbox {REVISION}.")
+            print(f"Подготовлена Sandbox {git(CHECKOUT, 'rev-parse', 'HEAD', capture=True).strip()}.")
             return 0
         check_host(source)
         if args.check_host:

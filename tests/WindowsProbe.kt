@@ -405,7 +405,27 @@ private fun checkStageButtons() = SwingUtilities.invokeAndWait {
     check(buttons(workspace).none { it.text == "Объяснить" } && workspace.view == view)
 }
 
+// Изменено для проверки теневого наблюдения при повторном чтении памяти.
+private fun checkMemoryWatch() {
+    val old = MemoryStamp(4096, java.nio.file.attribute.FileTime.fromMillis(1234))
+    val same = MemoryWatch(old, old)
+    val touched = MemoryWatch(old, old.copy(modified = java.nio.file.attribute.FileTime.fromMillis(2345)))
+    val resized = MemoryWatch(old, old.copy(size = 8192))
+    check(same.compare(false).verdict == "MATCH")
+    // Сохранённые размер и время ничего не разрешают, изменение видит сверка содержимого.
+    check(same.compare(MemoryRefusal("changed", null).observedChange).verdict == "MISS")
+    check(touched.compare(false).verdict == "MISS")
+    check(resized.compare(true).verdict == "MATCH")
+    for (reason in listOf("version", "journal", "snapshot", "integrity", "schema"))
+        check(same.compare(MemoryRefusal(reason, null).observedChange).verdict == "UNKNOWN")
+    check(MemoryWatch(null, old).compare(true).verdict == "ABSTAIN")
+    check(MemoryWatch(old, null).compare(false).verdict == "ABSTAIN")
+    check("промах" in same.note(Skin(), true))
+    check("forecast missed" in touched.note(Skin().apply { english = true }, false))
+}
+
 fun main(args: Array<String>) {
+    checkMemoryWatch()
     checkStageButtons()
     checkWindowStop(java.nio.file.Path.of(args.single()))
     checkDesktopInitiative(java.nio.file.Path.of(args.single()))

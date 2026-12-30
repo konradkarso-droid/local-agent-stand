@@ -1,6 +1,7 @@
 """Synthetic phone exports only. The Windows build also runs the shipped interpreter."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -64,6 +65,16 @@ class MobileBackup(unittest.TestCase):
         db.execute("DELETE FROM stickers WHERE id=1")
         db.commit()
         db.close()
+        self.assertEqual(self.read(sha, "Тест", reject=True)["reason"], "changed")
+
+    # Изменено для сверки с прогнозом Кузницы при одинаковых размере и времени.
+    def test_equal_file_metadata_cannot_override_the_digest(self):
+        sha = self.read()["sha"]
+        old = self.file.stat()
+        self.execute("UPDATE stickers SET content='Тест проверка' WHERE id=1")
+        os.utime(self.file, ns=(old.st_atime_ns, old.st_mtime_ns))
+        now = self.file.stat()
+        self.assertEqual((now.st_size, now.st_mtime_ns), (old.st_size, old.st_mtime_ns))
         self.assertEqual(self.read(sha, "Тест", reject=True)["reason"], "changed")
 
     def execute(self, sql):
