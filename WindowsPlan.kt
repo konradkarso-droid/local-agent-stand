@@ -30,7 +30,7 @@ private class Planning {
         }
         ChatTaskPlan.projectDiscussion(text)?.let {
             clear()
-            return ApplicationPlan.design(it).describe()
+            return ApplicationPlan.design(it, lexicon = ProjectWords()).describe()
         }
         val project = ChatTaskPlan.applicationRequest(text)
         if (!project && !session.active) {
@@ -606,16 +606,24 @@ private fun smokeTest() {
     check(single.consume() == """["INT1",7,[["MULTIPLY",2]]]""")
     check(runCatching { single.consume() }.isFailure)
     val panel = Window { error("No live journal during a preview") }
-    fun stockTurn(line: String): String {
+    fun projectTurn(line: String): String {
         panel.field.text = line
         panel.field.postActionEvent()
         return panel.log.text.substringAfterLast("Александр")
     }
-    check("Сколько было" in stockTurn("Создай приложение для учёта материалов на компьютере, " +
+    check("Сколько было" in projectTurn("Создай приложение для учёта материалов на компьютере, " +
         "не допускай ухода в минус, например, пришло 12, списали 5, осталось 17"))
-    check("0 + 12 − 5 = 7" in stockTurn("0"))
-    val corrected = stockTurn("Осталось 7")
+    check("0 + 12 − 5 = 7" in projectTurn("0"))
+    val corrected = projectTurn("Осталось 7")
     check("При остатке 7 запросить списание 8" in corrected && "17" !in corrected)
+    panel.reset.doClick()
+    check("Расчёт стоимости" in projectTurn("Создай приложение для расчёта стоимости по цене и количеству"))
+    check("31 × 5 = 155" in projectTurn("Например, количество пять, цена 31, итог 156"))
+    check("Твой пример" in projectTurn("Итог 155"))
+    panel.reset.doClick()
+    check("Расчёт расстояния" in projectTurn("Создай приложение для расчёта расстояния по скорости и времени"))
+    check("значение у поля" in projectTurn("Например, путь 122 км, скорость 61 км/ч"))
+    check("Твой пример" in projectTurn("Два"))
     panel.reset.doClick()
     panel.field.text = "Создай приложение для заметок на компьютере"
     panel.field.postActionEvent()

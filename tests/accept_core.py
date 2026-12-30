@@ -86,6 +86,29 @@ class CoreTest(unittest.TestCase):
         self.assertIn("При остатке 7 запросить списание 8", result)
         self.assertNotIn("17", result)
 
+    def test_equation_with_reordered_fields_is_only_a_draft(self):
+        for line, op, part in (
+                ("Создай приложение для учёта материалов", "question", "Расчёт остатка"),
+                ("Например, пришло 21, было 13, списали пять, осталось 39", "question", "13 + 21 − 5 = 29"),
+                ("13+21-5=29", "plan", "Твой пример для проверки")):
+            reply = self.core.exchange(dict(op="turn", text=line))
+            self.assertEqual(op, reply["op"])
+            self.assertIn(part, reply["message"])
+            self.assertIsNone(self.core.mode)
+            self.assertIsNone(self.core.pending)
+
+    def test_trip_example_needs_consistent_units(self):
+        for line, op, part in (
+                ("Создай приложение для расчёта расстояния по скорости и времени", "question", "Расчёт расстояния"),
+                ("Например, скорость 32 км/ч, время 15 мин, путь 480 км", "question", "в часах"),
+                ("Например, скорость 32 км/ч, время 3 ч, путь 97 км", "question", "32 × 3 = 96"),
+                ("Расстояние 96 км", "plan", "Твой пример для проверки")):
+            reply = self.core.exchange(dict(op="turn", text=line))
+            self.assertEqual(op, reply["op"])
+            self.assertIn(part, reply["message"])
+            self.assertIsNone(self.core.mode)
+            self.assertIsNone(self.core.pending)
+
     def test_no_negative_request(self):
         self.assertFalse(self.core.discuss(lambda _: "Не делай калькулятор", print))
         self.assertIsNone(self.core.mode)
