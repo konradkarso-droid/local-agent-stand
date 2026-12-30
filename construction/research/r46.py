@@ -59,6 +59,13 @@ def solve(tree,reply):
     return (tree[1][0] if len(tree[1])==1 else None),seen,'end'
 
 
+def adjudicate(choice,claim):
+    if choice is None:
+        return 'clarify',None
+    n=balance(choice)
+    return ('accept' if claim==n else 'conflict'),n
+
+
 def run():
     totals={}
     for budget in range(3):
@@ -80,16 +87,17 @@ def run():
                         c['no_reply']+=status=='missing'
                         c['early']+=choice is None and len(path)<budget and status=='end'
                         c['pairs']+=1
-                        c['lost']+=choice is None or balance(choice)!=balance(p)
-                        c['false']+=choice is not None and balance(choice)==balance(p)+1
+                        b,i,o=p
+                        expected=len(([1]*b+[1]*i)[:-o])
+                        assert expected==balance(p)
+                        good=adjudicate(choice,expected)
+                        bad=adjudicate(choice,expected+1)
+                        c['lost']+=good[0]!='accept'
+                        c['false']+=bad[0]=='accept'
                         c['wrong_role']+=choice is not None and choice!=p
-                        if choice is not None:
-                            calc=balance(choice)
-                            b,i,o=p
-                            expected=len(([1]*b+[1]*i)[:-o])
-                            assert expected==balance(p)
-                            c['ok']+=choice==p and calc==expected and calc!=expected+1
-                            c[situation]+=choice==p
+                        passed=choice==p and good==('accept',expected) and bad==('conflict',expected)
+                        c['ok']+=passed
+                        c[situation]+=passed
                         c['extra']+=max(0,len(path)-min(
                             (len(cols) for k in range(4) for cols in combinations(range(3),k)
                              if all(p==r or any(r[t]!=p[t] for t in cols) for r in rows)),default=3))
