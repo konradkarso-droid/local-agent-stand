@@ -70,6 +70,7 @@ sudo apt install git python3 curl ca-certificates bubblewrap build-essential ope
 python3 start.py --forge
 ```
 
+Для файлового обмена в новой установке Linux добавлен [часовой](README.md#наблюдение-за-входящими-файлами).
 При первом запуске нужен интернет. Стенд сам получает [Песочницу][sandbox],
 выбирает из agent-mobile исходники диалога, Кузницы, спектрометра
 и переносимой части ядра, получает org.json и собирает их. Отдельно скачивать проект или собирать Android-приложение
@@ -128,7 +129,7 @@ python3 "$stand/start.py" --forge
 [plan]: https://github.com/konradkarso-droid/agent-mobile/blob/e53827c663f359eaa1e4d54d96d994002b5a07bf/PLAN.md#связка-на-пк-d01
 [mobile]: https://github.com/konradkarso-droid/agent-mobile/tree/e53827c663f359eaa1e4d54d96d994002b5a07bf
 [tools]: https://github.com/konradkarso-droid/agent-mobile/tree/11e78231774be0471c3d6cb3261f4110f1198052
-[sandbox]: https://github.com/konradkarso-droid/Sandbox/tree/eff731c6aa18f601dc97bdb373b2f96d2999c8e0
+[sandbox]: https://github.com/konradkarso-droid/Sandbox/tree/c9b6e1001f5e7f5255969930fe6d5caa37516eba
 
 ## Вернуться к калькулятору по номеру заказа
 

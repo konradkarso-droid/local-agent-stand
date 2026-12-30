@@ -1,6 +1,10 @@
 package com.uroboros.will.tasks
 
 import com.uroboros.memory.*
+import com.uroboros.will.forge.RepairMirror
+import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import org.json.JSONArray
 import org.json.JSONObject
 import java.awt.Component
@@ -12,10 +16,41 @@ import java.util.concurrent.TimeUnit
 import javax.swing.*
 
 /** A reference to the selected snapshot, never copied to the order journal or the model. */
-internal data class MemoryLink(val file: Path, val sha: String, val counts: String)
+internal data class MemoryLink(val file: Path, val sha: String, val counts: String, val stamp: MemoryStamp?)
+
+// Изменено для теневого наблюдения Кузницы. Зеркало получает только размер и время.
+// Оно не видит путь, текст запроса, записи, дайджест и решение о подключении.
+internal data class MemoryStamp(val size: Long, val modified: FileTime)
+
+internal class MemoryWatch(previous: MemoryStamp?, current: MemoryStamp?) {
+    private val prediction = if (previous == null || current == null) null else previous != current
+    fun compare(changed: Boolean?) = RepairMirror.Check(prediction, changed)
+
+    fun note(skin: Skin, changed: Boolean?): String = with(skin) {
+        val observation = compare(changed)
+        val predictionText = when (observation.expected) {
+            true -> t("ожидалось изменение", "expected a change")
+            false -> t("ожидалась прежняя версия", "expected the same version")
+            null -> t("без прогноза", "no forecast")
+        }
+        val fact = when (observation.actual) {
+            true -> t("содержимое изменилось", "contents changed")
+            false -> t("содержимое совпало", "contents matched")
+            null -> t("нет результата сверки", "no verified result")
+        }
+        val verdict = when (observation.verdict) {
+            "MISS" -> t(" · промах", " · forecast missed")
+            "MATCH" -> t(" · прогноз совпал", " · forecast matched")
+            else -> ""
+        }
+        t("Часовой Кузницы · наблюдение", "Forge watch · observation") +
+            "\n$predictionText · $fact$verdict"
+    }
+}
 
 /** Только код и номер схемы. Содержимое файла и вывод Python в ошибки не попадают. */
 internal class MemoryRefusal(private val reason: String, private val version: Int?) : Exception() {
+    val observedChange: Boolean? get() = true.takeIf { reason == "changed" }
     fun explain(skin: Skin) = with(skin) {
         val prefix = version?.let { "v$it · " }.orEmpty()
         prefix + when (reason) {
@@ -34,7 +69,12 @@ internal class MemoryRefusal(private val reason: String, private val version: In
 
 /** One click authorises one fixed local reader. Only data goes through stdin.
  * The selected directory is never used for code, working directory or imports. */
-internal class MemoryRead(private val file: Path, private val sha: String?, private val query: String) {
+internal class MemoryRead(private val file: Path, private val sha: String?, private val query: String,
+                          private val previous: MemoryStamp? = null) {
+    var stamp: MemoryStamp? = null
+        private set
+    var watch = MemoryWatch(null, null)
+        private set
     private val id = UUID.randomUUID().toString()
     private val name = "WindowsMemory"
     private val process = ActionType.EXTERNAL_PROCESS
@@ -57,6 +97,12 @@ internal class MemoryRead(private val file: Path, private val sha: String?, priv
             crossesDeviceBoundary = false, isReversible = true, taskSessionId = id)
         check(!stopped && grant.covers(process, name, id, System.currentTimeMillis()))
         check(ActionGate.evaluate(request, authorization = grant).result == GateResult.ALLOW)
+        // Один замер в рамках уже разрешённого чтения. Сбой замера не отменяет сверку SQLite.
+        stamp = try {
+            val attrs = Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            if (attrs.isRegularFile) MemoryStamp(attrs.size(), attrs.lastModifiedTime()) else null
+        } catch (_: Exception) { null }
+        watch = MemoryWatch(previous, stamp)
         val proc = ProcessBuilder(root.resolve("runtime/python.exe").toString(),
             "-I", "-B", "-S", "-X", "utf8", root.resolve("windows_memory.py").toString())
             .directory(root.toFile()).redirectErrorStream(true).start()
@@ -93,8 +139,7 @@ internal class MemoryWizard {
 
     fun open(parent: Component, skin: Skin) = with(skin) {
         val title = t("Память телефона", "Phone memory")
-        fun read(file: Path, sha: String? = null, query: String = ""): JSONObject? {
-            val reader = MemoryRead(file, sha, query)
+        fun read(reader: MemoryRead, search: Boolean = false): JSONObject? {
             val cancel = t("Отмена", "Cancel")
             val box = JOptionPane(t("Проверяю локальную копию…", "Checking the local copy…"),
                 JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, arrayOf(cancel), cancel)
@@ -113,9 +158,10 @@ internal class MemoryWizard {
                 return null
             }
             return try { worker.get() } catch (failure: Exception) {
-                if (sha != null) link = null
+                if (search) link = null
                 val refusal = failure.cause as? MemoryRefusal ?: MemoryRefusal("snapshot", null)
-                JOptionPane.showMessageDialog(parent, refusal.explain(skin), title, JOptionPane.WARNING_MESSAGE)
+                val note = if (search) "\n\n" + reader.watch.note(skin, refusal.observedChange) else ""
+                JOptionPane.showMessageDialog(parent, refusal.explain(skin) + note, title, JOptionPane.WARNING_MESSAGE)
                 null
             }
         }
@@ -146,12 +192,14 @@ internal class MemoryWizard {
                     val q = JOptionPane.showInputDialog(parent, t("Фрагмент текста до 120 знаков", "Text up to 120 characters"),
                         title, JOptionPane.QUESTION_MESSAGE)?.trim() ?: return@with
                     if (q.length !in 1..120) return@with
-                    val rows = read(current.file, current.sha, q)?.getJSONArray("rows") ?: return@with
+                    val reader = MemoryRead(current.file, current.sha, q, current.stamp)
+                    val rows = read(reader, search = true)?.getJSONArray("rows") ?: return@with
                     val result = (0 until rows.length()).joinToString("\n\n") { i ->
                         val r = rows.getJSONArray(i)
                         "#${r.getLong(0)}  ·  ${r.getString(1)}  ·  ${r.optString(2, "—")}\n${r.getString(3)}"
                     }
-                    sheet(result.ifBlank { t("Совпадений нет", "No matches") }, arrayOf(close))
+                    sheet(reader.watch.note(skin, false) + "\n\n" +
+                        result.ifBlank { t("Совпадений нет", "No matches") }, arrayOf(close))
                 }
             }
             return@with
@@ -167,7 +215,8 @@ internal class MemoryWizard {
         }
         if (chooser.showDialog(parent, t("Проверить копию", "Check copy")) != JFileChooser.APPROVE_OPTION) return@with
         val file = chooser.selectedFile.toPath()
-        val preview = read(file) ?: return@with
+        val reader = MemoryRead(file, null, "")
+        val preview = read(reader) ?: return@with
         val sha = preview.getString("sha")
         val counts = listOf("${file.fileName}   ·   v${preview.getInt("version")}", "SHA-256  $sha", "",
             t("Записей", "Entries") + "   " + preview.getLong("entries"),
@@ -177,6 +226,6 @@ internal class MemoryWizard {
         if (sheet(counts + "\n\n" + t("Поиск откроется из этого же меню. Авторство сохранено как в файле.",
                 "Reopen this menu to search. Speaker labels are preserved as stored."),
                 arrayOf(t("Подключить до закрытия окна", "Connect for this session"), close)) == 0)
-            link = MemoryLink(file, sha, counts)
+            link = MemoryLink(file, sha, counts, reader.stamp)
     }
 }
