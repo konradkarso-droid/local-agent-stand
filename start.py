@@ -15,7 +15,8 @@ STATE = ROOT / ".stand"
 CHECKOUT = STATE / "Sandbox"
 UPSTREAM = "https://github.com/konradkarso-droid/Sandbox.git"
 # Изменено для часового. Не перезаписываем прежние установки и журналы.
-REVISION = "c9b6e1001f5e7f5255969930fe6d5caa37516eba"
+REVISION = "04bda1430df6f60230a78584a9f5a5ac0639bdf8"
+INBOUND_REVISION = "c9b6e1001f5e7f5255969930fe6d5caa37516eba"
 LEGACY_REVISION = "eff731c6aa18f601dc97bdb373b2f96d2999c8e0"
 PATCH = ROOT / "sandbox-stand.patch"
 CHAT_PATCH = ROOT / "sandbox-chat.patch"
@@ -48,6 +49,9 @@ def prepare(*, install=True):
     if head == LEGACY_REVISION:
         print("Прежняя установка Sandbox без часового. Для нового экрана подготовьте стенд в отдельной папке.",
               file=sys.stderr)
+    elif head == INBOUND_REVISION:
+        print("Установлен Часовой только для входа. Привязка согласия к сеансу ещё не подключена. "
+              "Для обновления подготовьте стенд в отдельной папке.", file=sys.stderr)
     elif head != REVISION:
         raise RuntimeError("Рабочая копия Sandbox изменилась. Сохраните данные перед переустановкой.")
     if (git(CHECKOUT, "diff", "--name-only", capture=True).strip()
