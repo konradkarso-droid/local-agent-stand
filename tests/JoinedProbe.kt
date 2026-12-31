@@ -156,6 +156,17 @@ private fun distinctControl() {
     val bad = checkNotNull(chat.receive("Подтверждаю")?.permit).order
     check(runCatching { bad.checked("CALC1 19 " + "0 ".repeat(14) + "14") }.exceptionOrNull() is ControlMismatch)
 
+    // У прежнего вопроса не теряем ни одной цели, различимой сразу.
+    val row = listOf(1, 1, 1)
+    val live = Formula.all(3, true).filter { it.value(row) == 0 }
+    val old = Formula.question(live.filterNot { it.repeated }, 3)
+    val singletons = live.groupBy { it.value(old) }.values.mapNotNull { it.singleOrNull() }
+    val probe = listOf(15, 9, 14)
+    check("на входах 15 9 14?" in start("цена длина вес", "1 1 1 = 0"))
+    for (f in live.filterNot { it.repeated } + singletons)
+        check(live.single { it.value(probe) == f.value(probe) } == f)
+    say("Отмена")
+
     // a*(a+b+c) делит ответ 6 с простыми правилами и совпадает на 1 0 0.
     fun dispute() {
         check("на входах 16 9 14?" in start("цена длина вес", "1 2 3 = 6"))

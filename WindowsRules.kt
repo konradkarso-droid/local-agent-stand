@@ -212,7 +212,23 @@ internal class Formula private constructor(val id: String, val root: Term, val s
                 return simple.all { answers.add(it.value(x)) } && rivals.none { it.value(x) in answers }
             }
             if (separates(original)) return original
-            return Joined.questions(n).firstOrNull { it != original && separates(it) } ?: original
+            val pair = Joined.questions(n)
+            pair.firstOrNull { it != original && separates(it) }?.let { return it }
+
+            // R61. Если и у пары остались совпадения, проверяем соседей.
+            // Нельзя снова смешать ответы, которые при подтверждении
+            // строки сразу определяли правило с повтором.
+            val keep by lazy {
+                val counts = (simple + rivals).groupingBy { it.value(original) }.eachCount()
+                rivals.filter { counts[it.value(original)] == 1 }
+            }
+            for (row in pair) for (x in neighbours(row, -1)) {
+                if (!separates(x)) continue
+                if (keep.isEmpty()) return x
+                val counts = rivals.groupingBy { it.value(x) }.eachCount()
+                if (keep.all { counts[it.value(x)] == 1 }) return x
+            }
+            return original
         }
 
         // R58–59. Сохраняем срок каждой цели, которая раньше закрывалась
