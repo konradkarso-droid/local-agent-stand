@@ -99,6 +99,20 @@ class CoreTest(unittest.TestCase):
             self.assertIsNone(self.core.pending)
             self.assertIsNone(self.core.mode)
 
+    def test_stock_labels_can_follow_the_quantity_without_reordering_events(self):
+        for text, op, part in (
+                ("Создай приложение для учёта материалов, приход и списание, запрет ухода в минус",
+                 "question", "Расчёт остатка"),
+                ("Например, в наличии 9 шт, попытались списать 11 шт, 8 шт получили, итог 6 шт",
+                 "question", "отказ списать 11"),
+                ("9 шт было, 8 шт получили, 11 шт выдали, остаток 6 шт",
+                 "plan", "9 шт было, 8 шт получили, 11 шт выдали, остаток 6 шт")):
+            reply = self.core.exchange(dict(op="turn", text=text))
+            self.assertEqual(op, reply["op"])
+            self.assertIn(part, reply["message"])
+            self.assertIsNone(self.core.mode)
+            self.assertIsNone(self.core.pending)
+
     def test_equation_with_reordered_fields_is_only_a_draft(self):
         for line, op, part in (
                 ("Создай приложение для учёта материалов", "question", "Расчёт остатка"),
@@ -109,6 +123,25 @@ class CoreTest(unittest.TestCase):
             self.assertIn(part, reply["message"])
             self.assertIsNone(self.core.mode)
             self.assertIsNone(self.core.pending)
+
+    def _linked_inputs(self, goal, inputs, wrong, fixed, calculation, probe):
+        for text, op, part in (
+                ("Создай приложение для расчёта " + goal, "question", "Черновик проекта"),
+                (f"Например, {inputs}, {wrong}", "question", calculation),
+                (fixed, "plan", probe)):
+            reply = self.core.exchange(dict(op="turn", text=text))
+            self.assertEqual(op, reply["op"])
+            self.assertIn(part, reply["message"])
+            self.assertIsNone(self.core.mode)
+            self.assertIsNone(self.core.pending)
+
+    def test_linked_price_survives_correction(self):
+        self._linked_inputs("стоимости покупки по цене и количеству", "взяли 15 штук по 34 рубля",
+                            "получилось 511 рублей", "Итог 510 руб", "34 × 15 = 510", "При цене 34 руб")
+
+    def test_linked_speed_survives_correction(self):
+        self._linked_inputs("расстояния по скорости и времени", "ехали 11 часов со скоростью 24 км/ч",
+                            "проехали 265 км", "Путь 264 км", "24 × 11 = 264", "При скорости 24 км/ч")
 
     def test_trip_example_needs_consistent_units(self):
         for line, op, part in (
