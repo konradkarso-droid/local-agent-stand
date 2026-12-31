@@ -1,7 +1,9 @@
-"""Приёмка получателя именно из установленной стендом Песочницы."""
+"""Приёмка получателя дополнена проверкой экрана установленной стендом Песочницы."""
 import io
 from importlib.util import find_spec
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,6 +12,15 @@ import start
 
 
 class WatchSession(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "для проверки экрана нужен Node.js")
+    def test_watch_display_with_stand_patches(self):
+        if not start.CHECKOUT.exists():
+            self.skipTest("нужна подготовленная Песочница")
+        source = start.prepare(install=False)
+        if start.git(start.CHECKOUT, "rev-parse", "HEAD", capture=True).strip() != start.REVISION:
+            self.skipTest("установлена прежняя Песочница")
+        subprocess.run(["node", source / "tests" / "watch_display.js"], check=True, timeout=15)
+
     @unittest.skipUnless(find_spec("wasmtime"), "нужна среда Песочницы с Wasmtime")
     def test_receipt_is_bound_to_the_approving_session(self):
         from app.exchange import ExchangeJob
@@ -39,7 +50,7 @@ class WatchSession(unittest.TestCase):
                 self.assertEqual(first.download(1), ("result.txt", data))
 
     def test_known_prior_installations_are_not_replaced(self):
-        for revision in (start.INBOUND_REVISION, start.LEGACY_REVISION):
+        for revision in (start.SESSION_REVISION, start.INBOUND_REVISION, start.LEGACY_REVISION):
             with (
                 self.subTest(revision=revision), tempfile.TemporaryDirectory() as work,
                 patch.object(start, "CHECKOUT", Path(work)), patch("sys.stderr", io.StringIO()) as err,
