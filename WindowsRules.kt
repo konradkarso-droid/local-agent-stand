@@ -1,6 +1,7 @@
 package com.uroboros.will.tasks
 
 import com.uroboros.calculator.Calculation
+import com.uroboros.calculator.Joined
 import com.uroboros.calculator.Discount
 import com.uroboros.calculator.Threshold
 import com.uroboros.will.forge.RepairBoards
@@ -21,14 +22,16 @@ internal data class Example(val inputs: List<Int>, val expected: Int) {
 }
 
 /** А идёт от входов, Б восстанавливает ограничения от цели. См. program_build.fits. */
-internal class Formula private constructor(val id: String, val root: Term, val discount: Discount? = null) {
+internal class Formula private constructor(val id: String, val root: Term, val size: Int, val discount: Discount? = null) {
+    val repeated = id.length == size * 2 + 1
+    val protocol = if (repeated) "CALC2" else "CALC1"
     val plan = Calculation(id, discount)
 
     fun withDiscount(value: Discount?): Formula {
         require(discount == null)
         if (value == null) return this
         require(id.length == 5 && all(4).any { it.id == id + "d-" })
-        return Formula(id, root, value)
+        return Formula(id, root, size, value)
     }
 
     class Term(val symbol: Char, val left: Term? = null, val right: Term? = null) {
@@ -73,12 +76,46 @@ internal class Formula private constructor(val id: String, val root: Term, val d
         return forward
     }
 
+    // Из дерева выбора строим отдельную функцию с исходным числом параметров.
+    // Подписи владельца и его примеры не могут стать частью исходного кода.
+    private fun generate(files: MutableMap<String, String>) {
+        val ops = linkedMapOf<Char, String>()
+        fun code(node: Term): String {
+            val a = node.left ?: return node.symbol.toString()
+            val left = code(a)
+            val right = code(checkNotNull(node.right))
+            val op = ops.getOrPut(node.symbol) {
+                when (node.symbol) {
+                    '+' -> "add"
+                    '-' -> "subtract"
+                    '*' -> "multiply"
+                    else -> error("Операция не определена")
+                }
+            }
+            return "$op($left, $right)"
+        }
+        val expression = code(root)
+        val args = "abcd".take(size).toList()
+        files["kotlin/Parts.kt"] = ops.entries.joinToString("\n", postfix = "\n") { (op, name) ->
+            "fun $name(x: Int, y: Int): Int = x $op y"
+        }
+        files["python/parts.py"] = ops.entries.joinToString("\n", postfix = "\n") { (op, name) ->
+            "def $name(x: int, y: int) -> int: return x $op y"
+        }
+        files["kotlin/Calculation.kt"] =
+            "fun calculate(${args.joinToString { "$it: Int" }}): Int = $expression\n"
+        files["python/calculation.py"] = "from parts import ${ops.values.joinToString()}\n\n" +
+            "def calculate(${args.joinToString { "$it: int" }}) -> int:\n    return $expression\n"
+    }
+
     fun files(): Map<String, String> {
-        val sources = source((id.length + 1) / 2).getJSONObject(id)
+        // Оболочки ввода и вывода общие для всех функций той же арности.
+        val sources = source(size).getJSONObject(if (repeated) all(size).first().id else id)
         val paths = listOf("kotlin/Main.kt", "kotlin/Parts.kt", "kotlin/Calculation.kt",
             "python/main.py", "python/parts.py", "python/calculation.py")
         check(paths.toSet() == sources.keySet())
         val files = paths.associateWith { sources.getString(it) }.toMutableMap()
+        if (repeated) generate(files)
         val d = discount ?: return files
         // Входы у консольных версий те же три. Четвёртый операнд вычисляется внутри.
         val expanded = source(4).getJSONObject(plan.rule)
@@ -104,33 +141,57 @@ internal class Formula private constructor(val id: String, val root: Term, val d
                 .bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
         }
 
-        private fun parse(id: String, n: Int): Formula {
+        private fun parse(id: String, n: Int, repeated: Boolean = false): Formula {
+            var extra = repeated
             val remaining = "abcd".take(n).toList().toMutableSet()
             val stack = ArrayDeque<Term>()
             for (s in id) {
                 if (remaining.remove(s)) stack.addLast(Term(s))
+                else if (extra && s in "abcd".take(n)) {
+                    extra = false
+                    stack.addLast(Term(s))
+                }
                 else {
                     require(s in "+-*" && stack.size >= 2)
                     val b = stack.removeLast()
                     stack.addLast(Term(s, stack.removeLast(), b))
                 }
             }
-            require(remaining.isEmpty())
-            return Formula(id, stack.single())
+            require(remaining.isEmpty() && !extra)
+            return Formula(id, stack.single(), n)
         }
 
         private val catalogue by lazy {
             (3..4).associateWith { n -> source(n).keySet().sorted().map { parse(it, n) } }
         }
-        fun all(n: Int) = catalogue.getValue(n)
+        private val extended = (3..4).associateWith { n -> lazy {
+            val rules = catalogue.getValue(n) + Joined.ids(n).map { parse(it, n, true) }
+            val (first, second) = Joined.questions(n)
+            check(rules.mapTo(hashSetOf()) { it.value(first) to it.value(second) }.size == rules.size)
+            rules
+        } }
+
+        fun all(n: Int, expanded: Boolean = false) =
+            if (expanded) extended.getValue(n).value else catalogue.getValue(n)
 
         // Минимизируем число оставшихся формул в худшем случае, затем число неразличимых пар.
-        fun question(matches: List<Formula>, n: Int) = tiedQuestions(matches, n).first()
+        fun question(matches: List<Formula>, n: Int, expanded: Boolean = false) =
+            tiedQuestions(matches, n, expanded).first()
 
         // В окне сохраняется первый минимум в прежнем порядке.
         // Остальные равные пробы нужны для сравнения на стенде.
-        fun tiedQuestions(matches: List<Formula>, n: Int): List<List<Int>> {
+        fun tiedQuestions(matches: List<Formula>, n: Int, expanded: Boolean = false): List<List<Int>> {
             require(matches.size > 1)
+            if (expanded || matches.any { it.repeated }) {
+                // На 0 и 1 квадрат совпадает с исходным числом. Берём различающую
+                // пару F29, начиная с вопроса с наименьшим числом оставшихся ничьих.
+                val scores = Joined.questions(n).map { row ->
+                    val groups = matches.groupingBy { it.value(row) }.eachCount().values
+                    row to groups.filter { it > 1 }.sum()
+                }.filter { (row, _) -> matches.any { it.value(row) != matches.first().value(row) } }
+                val best = scores.minOf { it.second }
+                return scores.filter { it.second == best }.map { it.first }
+            }
             val probes = (0 until (1 shl n)).map { bits -> List(n) { (bits shr it) and 1 } }.toMutableList()
             fun permutations(prefix: List<Int>, tail: List<Int>) {
                 if (tail.isEmpty()) probes.add(prefix)
@@ -167,8 +228,11 @@ internal class CalculatorBoards private constructor(
     }
 
     companion object {
-        fun start(n: Int, open: List<Example>, discount: Discount? = null): CalculatorBoards =
-            review(Formula.all(n).map { it.withDiscount(discount) }, open, null)
+        fun start(n: Int, open: List<Example>, discount: Discount? = null,
+                  expanded: Boolean = false): CalculatorBoards {
+            require(!expanded || discount == null)
+            return review(Formula.all(n, expanded).map { it.withDiscount(discount) }, open, null)
+        }
 
         private fun review(rules: List<Formula>, rows: List<Example>, prior: CalculatorBoards?): CalculatorBoards {
             val offset = prior?.size ?: 0

@@ -58,12 +58,14 @@ internal class Original private constructor(
                 examples.distinctBy { it.inputs }.size == examples.size)
             val saved = Calculation.read(lines.first(), names.size)
             if (saved.discount != null) require(count == 4)
-            val formula = CalculatorBoards.start(names.size, examples, saved.discount).rules.single()
+            val repeated = saved.base.length == names.size * 2 + 1
+            val formula = CalculatorBoards.start(names.size, examples, saved.discount, repeated).rules.single()
             require(lines.first() == formula.plan.descriptor)
             val parent = if (proof.has("parent")) proof.getString("parent") else null
             require(parent == null || parent.matches(Regex("[a-f0-9]{64}")))
             val verified = VerifiedCalculation(names, formula, examples, count, parent)
             val legacy = "CalculationHistory.kt" !in data
+            require(!legacy || !repeated)
             val expected = Delivery.files(verified, id, legacyWindow = legacy)
             require(expected.keys == data.keys)
             require(expected.all { (key, value) ->
@@ -73,7 +75,9 @@ internal class Original private constructor(
                     "OfflineCalculator.kt" -> {
                         // Older windows can only represent the conditions they originally supported.
                         val window = data.getValue(key).replace("\r\n", "\n")
-                        if (!legacy) window == value.replace("\r\n", "\n")
+                        if (!legacy) window == value.replace("\r\n", "\n") ||
+                            (!repeated && java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                                .digest(window.toByteArray())) == "97d5236d0f6daa3abf398fc391b9658cd04e29013caf7869b169af4a53318fd1")
                         else when (java.util.HexFormat.of().formatHex(
                             MessageDigest.getInstance("SHA-256").digest(window.toByteArray()))) {
                             "8d4935c658f52fd30c5c8aeb4a804cde46cf2972ef635b81171f7eba8dc6b182",
@@ -97,12 +101,12 @@ internal class Reproduce(val original: Original, val failure: Example) : WindowO
     private val formula = original.state.formula
     override fun wire(): String {
         val x = formula.plan.inputs(failure.inputs).joinToString(",", "[", "]")
-        return """["CALC1","${formula.plan.rule}",[$x]]"""
+        return """["${formula.protocol}","${formula.plan.rule}",[$x]]"""
     }
 
     override fun checked(reply: String): Boolean {
         val old = formula.plan.run(failure.inputs)
-        check(old == formula.value(failure.inputs) && old != failure.expected && reply == "CALC1 $old")
+        check(old == formula.value(failure.inputs) && old != failure.expected && reply == "${formula.protocol} $old")
         return true
     }
 }

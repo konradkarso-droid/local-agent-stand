@@ -57,7 +57,12 @@ class Calculation(val base: String, val discount: Discount?) {
     companion object {
         fun read(id: String, size: Int): Calculation {
             val base = id.substringBefore('|')
-            require(size in 3..4 && base.length == 2 * size - 1)
+            require(size in 3..4)
+            if (base.length == 2 * size + 1) {
+                val letters = "abcd".take(size)
+                require(id == base && base.all { it in letters || it in "+-*" })
+                require(letters.map { slot -> base.count { it == slot } }.sorted() == List(size - 1) { 1 } + 2)
+            } else require(base.length == 2 * size - 1)
             val discount = if (base == id) null else {
                 require(size == 3)
                 Discount.decode(id.substringAfter('|'))
@@ -255,7 +260,9 @@ fun main(args: Array<String>) {
     val repaired = args.contentEquals(arrayOf("--check-repair"))
     val conditional = args.contentEquals(arrayOf("--check-discount"))
     val range = args.contentEquals(arrayOf("--check-range"))
-    val test = range || repaired || conditional || args.contentEquals(arrayOf("--check"))
+    val square = args.contentEquals(arrayOf("--check-square"))
+    val joined = args.contentEquals(arrayOf("--check-joined"))
+    val test = square || joined || range || repaired || conditional || args.contentEquals(arrayOf("--check"))
     if (test) System.setProperty("java.awt.headless", "true")
     try {
         require(test || args.isEmpty())
@@ -267,8 +274,13 @@ fun main(args: Array<String>) {
                 val fields = panel.components.filterIsInstance<JTextField>()
                 val button = panel.components.filterIsInstance<JButton>().single()
                 val answer = panel.components.filterIsInstance<JLabel>().last()
-                check(fields.size == if (conditional || range) 3 else 4)
-                val cases = if (range) listOf(
+                check(fields.size == if (conditional || range || square) 3 else 4)
+                val cases = if (square) listOf(
+                    listOf(4, 3, 7) to 55, listOf(-4, 3, 7) to 55, listOf(100, 100, -100) to 999900
+                ) else if (joined) listOf(
+                    listOf(4, 3, 7, 5) to 50, listOf(-3, 2, 6, 9) to 15,
+                    listOf(100, 100, -100, 100) to 999800
+                ) else if (range) listOf(
                     listOf(5, 2, 11) to 21, listOf(5, 2, 10) to 20,
                     listOf(5, 3, 11) to 26, listOf(5, 3, 10) to 21,
                     listOf(100, 100, -100) to 9896, listOf(100, 100, 100) to 10100

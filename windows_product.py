@@ -43,8 +43,11 @@ def compile_product(root, kotlin, env):
     home = str(kotlin)
     subprocess.run(["java", "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", str(kotlin / "lib/*"),
                     "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", home,
-                    "-d", jar, root / "CompiledRules.kt", *(start.ROOT / name for name in WINDOW_SOURCES + STOCK_SOURCES)],
+                    "-d", jar, root / "CompiledRules.kt", start.ROOT / "Joined.kt",
+                    *(start.ROOT / name for name in WINDOW_SOURCES + STOCK_SOURCES)],
                    check=True, env=env, timeout=240)
+    with zipfile.ZipFile(jar, "a", compression=zipfile.ZIP_DEFLATED) as out:
+        out.write(root / "compositions.tsv", "compositions.tsv")
     shutil.copyfile(kotlin / "lib/kotlin-stdlib.jar", product / "kotlin-stdlib.jar")
     return jar
 

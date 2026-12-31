@@ -34,14 +34,14 @@ internal object Delivery {
         val receipt = JSONObject().put("id", key).put("version", 1)
             .put("status", "passed").put("revision", revision)
             .put("open", verified.examples.size).put("control", verified.controlCount)
-            .put("checked", "compiled-kotlin+isolated-calc1")
+            .put("checked", "compiled-kotlin+isolated-" + f.protocol.lowercase())
         verified.parent?.let { receipt.put("parent", it) }
         files["receipt.json"] = receipt.toString(2)
         fun source(name: String) = checkNotNull(javaClass.getResourceAsStream("/$name"))
             .bufferedReader(Charsets.UTF_8).use { it.readText() }
         files["OfflineCalculator.kt"] = source("OfflineCalculator.kt")
         if (!legacyWindow) files["CalculationHistory.kt"] = source("CalculationHistory.kt")
-        val params = (0..f.plan.rule.length / 2).joinToString(", ") { "x[$it]" }
+        val params = (0 until if (f.discount == null) f.size else 4).joinToString(", ") { "x[$it]" }
         files["CompiledRule.kt"] = "package com.uroboros.calculator\n\n" +
             files.getValue("kotlin/Parts.kt") + files.getValue("kotlin/Calculation.kt") +
             "fun calculate(id: String, x: List<Int>): Int {\n" +

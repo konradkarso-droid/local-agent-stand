@@ -19,7 +19,7 @@ internal class FormulaExperiment private constructor(
             val size = labels.size
             // В ремонте важно обнаружить возврат прежнего правила. При создании
             // берём отвергнутую формулу с максимумом совпадений на открытых строках.
-            val rival = original ?: Formula.all(size).asSequence()
+            val rival = original ?: Formula.all(size, formula.repeated).asSequence()
                 .filter { it.id != formula.id }.map { it.withDiscount(formula.discount) }
                 .maxBy { rule -> open.count(rule::agrees) }
             val matches = open.count(rival::agrees)
@@ -76,11 +76,13 @@ internal class FormulaExperiment private constructor(
             val probes = Formula.tiedQuestions(listOf(selected, rival), size)
             probes.firstOrNull { it.all { x -> x > 0 } && !occupied(it) }?.let { return it }
             probes.firstOrNull { !occupied(it) }?.let { return it }
-            // Каталожные выражения линейны по каждой переменной в отдельности,
-            // скидка одинакова. Различие есть на каждом двоичном кубе. Из 17
-            // непересекающихся кубов хотя бы один свободен (не более 16 строк).
-            for (shift in 1..17) for (bits in 0 until (1 shl size)) {
-                val x = List(size) { 2 * shift + ((bits shr it) and 1) }
+            // По каждому входу степень не выше двух. Для простых правил
+            // сохраняем прежний двоичный обход, для квадрата нужны три точки.
+            val width = if (selected.repeated || rival.repeated) 3 else 2
+            val count = (0 until size).fold(1) { n, _ -> n * width }
+            for (shift in 1..17) for (index in 0 until count) {
+                var digits = index
+                val x = List(size) { width * shift + (digits % width).also { digits /= width } }
                 if (!occupied(x) && selected.value(x) != rival.value(x)) return x
             }
             throw ExperimentMismatch()
