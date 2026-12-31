@@ -30,6 +30,11 @@ def check_probes(root, kotlin, env, jars):
     cp = os.pathsep.join(str(jars / name) for name in
                          ("alexander.jar", "product.jar", "rules.jar", "json.jar", "kotlin-stdlib.jar",
                           "kotlinx-coroutines-core-jvm.jar"))
+    # До графического запуска проверяем тот же сценарий в консоли.
+    # При ошибке увидим строку Kotlin, даже если Windows ждёт закрытия окна.
+    subprocess.run(["java", "-Xmx384m", "-Dfile.encoding=UTF-8",
+                    f"-Dalexander.core={core_setup.REVISION}", "-cp", cp, MAIN, "--check"],
+                   cwd=root, env=env, check=True, timeout=60)
     subprocess.run(["java", "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", str(kotlin / "lib/*"),
                     "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", kotlin,
                     "-Xfriend-paths=" + str(core), "-cp", cp, "-d", probe,
