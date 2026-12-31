@@ -90,7 +90,10 @@ internal class OrderSteps(private val approved: ConfirmedOrder<*>, private val t
     @Synchronized fun complete(value: Any?) {
         val checked = checkNotNull(result)
         result = null
-        if (ticket.kind.delivery) {
+        if (ticket.kind == OrderJournal.Kind.STOCK) {
+            check(checked is VerifiedStock && checked === value)
+            ticket.verified(checked)
+        } else if (ticket.kind.delivery) {
             check(checked is VerifiedCalculation && checked === value)
             ticket.verified(checked, (approved.before?.order as? Reproduce)?.original, checkNotNull(experiment))
         } else {

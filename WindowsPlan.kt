@@ -11,16 +11,30 @@ import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.StyleConstants
 
 /** Планирование проекта отдельно от разового согласия на целочисленный расчёт. */
-private class Planning {
+internal class Planning(private val clock: () -> Long = System::nanoTime) {
+    private var stock: StockOrder? = null
+    private var shown = 0L
     private val session = ForgeDialogue()
     private var detail = false
 
     fun clear() {
         session.clear()
+        stock = null
         detail = false
     }
 
-    fun turn(text: String): String {
+    fun turn(text: String, launch: (ConfirmedOrder<VerifiedStock>) -> Unit): String {
+        stock?.let { order ->
+            clear()
+            if (text.equals("Подтверждаю", ignoreCase = true)) {
+                if (clock() - shown !in 0L until java.util.concurrent.TimeUnit.MINUTES.toNanos(5))
+                    return "Время подтверждения истекло. Запуск отменён."
+                launch(ConfirmedOrder.fromDialog(order))
+                return "Проверяю журнал на отдельной копии."
+            }
+            if (!ChatTaskPlan.applicationRequest(text) && ChatTaskPlan.projectDiscussion(text) == null)
+                return "Снял план журнала. Проверку не запускал."
+        }
         if (text.lowercase().trimEnd('.', '!') in setOf("стоп", "отмени", "отмена", "не надо", "нет")) {
             clear()
             return "Остановился. Можно начать новую задачу."
@@ -42,10 +56,19 @@ private class Planning {
             return "Не смог связать уточнение с проектом. Опиши, какое приложение тебе нужно и для чего."
         }
         detail = session.active
+        reply.stockExample?.let { example ->
+            val order = try { StockOrder(example) } catch (_: IllegalArgumentException) {
+                return reply.message + "\nДля выдачи нужны 1–9 ненулевых движений в пределах целых чисел " +
+                    "до 2 147 483 647 и итог меньше этого предела. Оставил план без запуска."
+            }
+            stock = order
+            shown = clock()
+            return reply.message + "\n\n" + order.prompt
+        }
         return reply.message
     }
 
-    val waiting get() = detail
+    val waiting get() = detail || stock != null
 }
 
 internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLayout(0, 12)) {
@@ -72,7 +95,7 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
     private val chain = ChainDialog()
     private val calculator = CalculatorDialogue()
     private val save = JButton("Сохранить…").apply { isVisible = false }
-    private var ready: VerifiedCalculation? = null
+    private var ready: VerifiedProduct? = null
     private var original: Original? = null
     @Volatile private var generation = 0L
     private var active: ChainProcess? = null
@@ -168,7 +191,12 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
                     ready = null
                     original = null
                     save.isVisible = false
-                    "Проверил описание в папке. Дополнительный пример сошёлся.\n" +
+                    if (result is VerifiedStock) t(
+                        "Журнал готов. В папке $directory открой StockJournal.exe. История пустая. " +
+                            "Введи начальный остаток через «Приход». При переносе копируй всю папку.",
+                        "Open StockJournal.exe in $directory. The journal is empty. Enter your opening balance " +
+                            "with «Приход». Move the entire folder to keep your history.")
+                    else "Проверил описание в папке. Дополнительный пример сошёлся.\n" +
                     "Калькулятор готов. Открой Calculator.exe в папке $directory. " +
                         "Рядом находятся исходники в sources.zip и квитанция receipt.json. " +
                         "Кнопка «Сохранить расчёт» добавляет запись в историю этой программы." +
@@ -348,10 +376,10 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
     }
 
     private fun introduction() {
-        render("Александр", t("Могу собрать калькулятор, обсудить проект или проверить расчёт.",
-            "I can build a calculator, discuss a project or check a calculation. Try a Russian example.") +
+        render("Александр", t("Могу собрать калькулятор или складской журнал, обсудить проект и проверить расчёт.",
+            "I can build a calculator or stock journal, discuss a project or check a calculation. Try a Russian example.") +
             "\n\n«Сделай мне калькулятор стоимости заказа»\n«Исправь калькулятор»\n" +
-            "«Исследуй себя»\n«Создай приложение для заметок на компьютере»\n" +
+            "«Исследуй себя»\n«Создай приложение для учёта материалов на компьютере без сети, запрет ухода в минус, сохранение после перезапуска»\n" +
             "«Умножь число на три, затем прибавь пять»\n\n" +
             t("Перед расчётом покажу план и спрошу разрешение. Итог без повтора — «Последний заказ».",
                 "I will ask for approval before running. For a receipt without a rerun, type «Последний заказ»."))
@@ -366,7 +394,7 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
         val alternativeFolder = alternative
         val order = approval?.order as? CalculatorOrder
         val saving = continuation != null
-        val build = order != null || saving
+        val build = order != null || (saving && continuation?.kind != OrderJournal.Kind.STOCK)
         val pace = workspace.pace
         if (build) {
             val v = if (order != null) BuildView(Stage.GATE, order.labels, order.formula, order.parent != null)
@@ -571,7 +599,18 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
                 null -> Unit
             }
         } else study.leaveTopic()
-        write("Александр", next?.text ?: planning.turn(text))
+        var stock: ConfirmedOrder<VerifiedStock>? = null
+        write("Александр", next?.text ?: planning.turn(text) { stock = it })
+        stock?.let { permit ->
+            work(t("Проверяю складской журнал", "Checking the stock journal"), { it.execute(permit) }, permit) { result ->
+                ready = result
+                save.isVisible = true
+                t("Совпали все движения примера (${result.moves}) и контрольные операции (${result.controls}). " +
+                    "Проверил отказ и историю после повторного открытия. Нажми «Сохранить…» и выбери папку.",
+                    "All sample and control movements passed, including refusal and reopening. Choose Save… and a folder.")
+            }
+            return
+        }
         updateModelButton()
         next?.confirmed?.let {
             val permit = it
@@ -840,6 +879,24 @@ fun main(args: Array<String>) {
         } catch (e: Exception) {
             kotlin.system.exitProcess(2)
         }
+        return
+    }
+    if (args.size == 2 && args[0] == "--check-stock") {
+        val parent = Path.of(args[1])
+        val book = OrderJournal(parent.resolve("journal"))
+        val worker = ChainProcess()
+        val plan = Planning()
+        var permit: ConfirmedOrder<VerifiedStock>? = null
+        fun say(text: String) = plan.turn(text) { check(permit == null); permit = it }
+        say("Создай приложение для учёта материалов на компьютере без сети, " +
+            "приход и списание, остаток, запрет ухода в минус, сохранение после перезапуска")
+        say("Например, было 9, попытались списать 11, пришло 8, осталось 6")
+        check("Подтверждаю" in say("Осталось 17") && permit == null)
+        say("Подтверждаю")
+        val approval = checkNotNull(permit)
+        val result = worker.recorded(book, approval) { worker.execute(approval) }
+        val folder = Delivery.save(result, parent, ChainProcess(continuation = worker.ticket))
+        check(folder.toString() in book.describe(approval.id))
         return
     }
     if (args.size == 2 && args[0] == "--check-calculator") {

@@ -56,8 +56,8 @@ python -B -X utf8 freeze_inputs.py inputs --windows
 
 | Состав | Проверка |
 |---|---|
-| core из agent-mobile 2c9769d и forge из 11e7823 | Список путей и SHA-256 содержимого каждого файла |
-| sandbox из Sandbox f8f3e88 | Снимок portable, LICENSE и NOTICE |
+| core из agent-mobile 5f21573 и forge из 11e7823 | Список путей и SHA-256 содержимого каждого файла |
+| sandbox из Sandbox 29bff6a | Снимок portable, LICENSE и NOTICE |
 | Kotlin 1.9.22 и JSON-java 20240303 | Суммы архивов до использования |
 | native | Встроенный Python, заголовки llama.cpp, движок Windows CUDA, CUDA Runtime и cuBLAS |
 

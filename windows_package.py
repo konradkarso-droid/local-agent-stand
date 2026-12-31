@@ -19,8 +19,8 @@ MAIN = "com.uroboros.will.tasks.WindowsPlanKt"
 MODULES = "java.desktop,java.logging,java.management,java.naming,java.sql,jdk.charsets,jdk.unsupported"
 
 
-BOUNDARY = "f8f3e884bad83047082b1c4cc86371102e3e9c7f"
-BOUNDARY_FILES = "f7601d39527dfbc085bf5e02810f7991316252d85e3879e2047305057f7eb939"
+BOUNDARY = "29bff6a93a7e530980bada05bcaa04066e3fbe3b"
+BOUNDARY_FILES = "1df0be55901fdc2e98aa68f9c09907ef43f829b6566fad6b23df8575c4842ac5"
 
 
 def check_probes(root, kotlin, env, jars):
@@ -33,7 +33,7 @@ def check_probes(root, kotlin, env, jars):
     subprocess.run(["java", "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", str(kotlin / "lib/*"),
                     "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", kotlin,
                     "-Xfriend-paths=" + str(core), "-cp", cp, "-d", probe,
-                    start.ROOT / "tests/HistoryProbe.kt",
+                    start.ROOT / "tests/HistoryProbe.kt", start.ROOT / "tests/StockProbe.kt",
                     start.ROOT / "tests/WindowsProbe.kt", start.ROOT / "tests/WindowsRevision.kt",
                     start.ROOT / "tests/WindowsSpectrum.kt", start.ROOT / "tests/ExperimentProbe.kt",
                     start.ROOT / "communication/Receipt.kt", start.ROOT / "communication/OrderProbe.kt"],
@@ -42,6 +42,18 @@ def check_probes(root, kotlin, env, jars):
                     "com.uroboros.will.tasks.WindowsProbeKt", root], env=env, check=True, timeout=90)
     subprocess.run(["java", "-Xmx128m", "-cp", cp + os.pathsep + str(probe),
                     "com.uroboros.will.tasks.OrderProbeKt"], env=env, check=True, timeout=30)
+    stock_restart(root / "stock-probe/Moved stock", probe, env)
+
+
+def stock_restart(folder, probe, env):
+    # Обе JVM читают классы именно из выданной программы. Вторая
+    # открывает записи первой. У них нет доступа к классам стенда через classpath.
+    app = folder / ("app" if os.name == "nt" else "lib/app")
+    cp = os.pathsep.join(map(str, (app / "product.jar", app / "kotlin-stdlib.jar", probe)))
+    for step in ("write", "reopen"):
+        subprocess.run(["java", "-Xmx128m", "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8",
+                        "-cp", cp, "com.uroboros.will.tasks.StockProbeKt", step],
+                       env=env, check=True, timeout=45)
 
 
 def catalogue(root, jar, local=None):
@@ -206,6 +218,14 @@ def build(offline=None, *, check_only=False):
             proof = root / "proof"
             proof.mkdir()
             subprocess.run([exe, "--check-calculator", proof], cwd=package, check=True, timeout=110)
+            subprocess.run([exe, "--check-stock", proof], cwd=package, check=True, timeout=80)
+            (stock,) = proof.glob("StockJournal-*")
+            if not (stock / "sources.zip").is_file() or not (stock / "receipt.json").is_file():
+                raise RuntimeError("Выдача склада неполна")
+            stock = stock.rename(root / "Stock journal")
+            subprocess.run([stock / "StockJournal.exe", "--check"], cwd=stock, check=True, timeout=45)
+            stock_restart(stock, root / "probe.jar", env)
+            subprocess.run([stock / "StockJournal.exe", "--check"], cwd=stock, check=True, timeout=45)
             (product_dir,) = proof.glob("Calculator-*")
             if not (product_dir / "sources.zip").is_file() or not (product_dir / "receipt.json").is_file():
                 raise RuntimeError("Выдача неполна")

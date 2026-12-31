@@ -41,6 +41,7 @@ internal class ConfirmedOrder<out T : Any> private constructor(
 ) {
     val kind get() = when (order) {
         is ChainOrder -> OrderJournal.Kind.CHAIN
+        is StockOrder -> OrderJournal.Kind.STOCK
         is FalconOrder -> OrderJournal.Kind.FALCON
         is Reproduce -> OrderJournal.Kind.REPAIR
         is CalculatorOrder -> if (order.parent != null) OrderJournal.Kind.REPAIR else OrderJournal.Kind.CREATE

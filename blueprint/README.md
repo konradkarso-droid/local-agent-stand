@@ -81,7 +81,7 @@ python -IB -X utf8 rebuild.py Result --library C:\Mobile --build
 |---|---|---|
 | local-agent-stand | `f57b81bed941540d192e6fab84b932300e649eb9` | Снимок с автономным упаковщиком |
 | agent-mobile для ПК | `11e78231774be0471c3d6cb3261f4110f1198052` | Выборки core и forge из установщика |
-| Sandbox | `f8f3e884bad83047082b1c4cc86371102e3e9c7f` | portable и лицензии |
+| Sandbox | `29bff6a93a7e530980bada05bcaa04066e3fbe3b` | portable и лицензии |
 | agent-mobile для сравнения | `9c7bce77a7572a156f2e7e941ae38cf1ba777085` | Файлы Git без `app/debug.keystore` и содержимого трёх подмодулей |
 
 На Linux x64 с JDK 17 и Kotlin 1.9.22 сборка из отдельной папки при
