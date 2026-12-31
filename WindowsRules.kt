@@ -76,6 +76,26 @@ internal class Formula private constructor(val id: String, val root: Term, val s
         return forward
     }
 
+    // R56. Если обе пробы F29 оставляют совпадения, ищем полное
+    // разделение, меняя одну координату лучшей пробы за раз.
+    fun contrast(rivals: List<Formula>): List<Int> {
+        require(rivals.isNotEmpty())
+        fun ties(x: List<Int>): Int {
+            val answer = value(x)
+            return rivals.count { it.value(x) == answer }
+        }
+        val (first, second) = Joined.questions(size)
+        val a = ties(first)
+        if (a == 0) return first
+        val b = ties(second)
+        if (b == 0) return second
+        val best = if (a <= b) first else second
+        return neighbours(best, -1).firstOrNull { x ->
+            val answer = value(x)
+            rivals.none { it.value(x) == answer }
+        } ?: best
+    }
+
     // Из дерева выбора строим отдельную функцию с исходным числом параметров.
     // Подписи владельца и его примеры не могут стать частью исходного кода.
     private fun generate(files: MutableMap<String, String>) {
@@ -173,6 +193,45 @@ internal class Formula private constructor(val id: String, val root: Term, val s
 
         fun all(n: Int, expanded: Boolean = false) =
             if (expanded) extended.getValue(n).value else catalogue.getValue(n)
+
+        fun neighbours(row: List<Int>, first: Int = 1) = sequence {
+            for (field in row.indices) for (delta in listOf(first, -first)) {
+                val x = row.toMutableList()
+                x[field] += delta
+                if (x[field] in -100..100) yield(x.toList())
+            }
+        }
+
+        // R57. Меняем уже необходимый вопрос, только если любая простая
+        // формула будет единственной среди всех правил с её ответом.
+        fun clarify(simple: List<Formula>, n: Int, rivals: List<Formula>): List<Int> {
+            val original = question(simple, n)
+            if (rivals.isEmpty()) return original
+            fun separates(x: List<Int>): Boolean {
+                val answers = hashSetOf<Int>()
+                return simple.all { answers.add(it.value(x)) } && rivals.none { it.value(x) in answers }
+            }
+            if (separates(original)) return original
+            return Joined.questions(n).firstOrNull { it != original && separates(it) } ?: original
+        }
+
+        // R58–59. Сохраняем срок каждой цели, которая раньше закрывалась
+        // первым вопросом после «Проверь повтор». Второй вопрос пары F29
+        // разделяет остаток. Соседа берём лишь при полном разделении.
+        fun afterConfirmation(previous: List<Formula>, matches: List<Formula>, n: Int): List<Int> {
+            val current = question(matches, n, expanded = true)
+            val counts = matches.groupingBy { it.value(current) }.eachCount()
+            if (counts.size == matches.size) return current
+            for (row in Joined.questions(n)) for (x in neighbours(row, -1)) {
+                val seen = hashSetOf<Int>()
+                if (matches.all { seen.add(it.value(x)) }) return x
+            }
+            val old = question(previous, n, expanded = true)
+            if (old == current) return current
+            val prior = previous.groupingBy { it.value(old) }.eachCount()
+            return if (matches.any { prior[it.value(old)] == 1 && counts[it.value(current)] != 1 })
+                old else current
+        }
 
         // Минимизируем число оставшихся формул в худшем случае, затем число неразличимых пар.
         fun question(matches: List<Formula>, n: Int, expanded: Boolean = false) =
