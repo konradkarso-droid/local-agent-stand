@@ -167,6 +167,22 @@ private fun distinctControl() {
         check(live.single { it.value(probe) == f.value(probe) } == f)
     say("Отмена")
 
+    // На втором вопросе по отдельности не хватало даже соседей F29.
+    val first = listOf(2, 3, 5, 7)
+    val second = listOf(90, 47, 51, 69)
+    check("на входах 2 3 5 7?" in start("цена длина вес срок", "0 0 0 0 = 0"))
+    check("на входах 90 47 51 69?" in say("3"))
+    val remaining = Formula.all(4, true).filter { it.plan.run(first) == 3 }
+    check(remaining.size == 64 && remaining.map { it.plan.run(second) }.distinct().size == 64)
+    val target = remaining.first { it.repeated }
+    check("Верно, с повтором" in say(target.plan.run(second).toString()))
+    check("контрольный пример" in say("Верно, с повтором"))
+    val held = listOf(-7, 11, 13, -17)
+    say(Example(held, target.plan.run(held)).line())
+    say("")
+    val order = checkNotNull(chat.receive("Подтверждаю")?.permit).order
+    check(order.checked("CALC2 0 3 ${target.plan.run(second)} ${target.plan.run(held)}").formula == target)
+
     // a*(a+b+c) делит ответ 6 с простыми правилами и совпадает на 1 0 0.
     fun dispute() {
         check("на входах 16 9 14?" in start("цена длина вес", "1 2 3 = 6"))

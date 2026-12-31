@@ -454,7 +454,10 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             if (examples.size >= openLimit) return stop("Осталось несколько формул. Не могу выбрать без новой подсказки.")
             question = when {
                 accepted -> Formula.afterConfirmation(checkNotNull(state.previous).rules, candidates, names.size)
-                alternatives.isNotEmpty() -> Formula.clarify(candidates, names.size, alternatives)
+                alternatives.isNotEmpty() -> {
+                    val current = Formula.clarify(candidates, names.size, alternatives)
+                    if (state.previous == null) current else Formula.resolveAll(current, candidates + alternatives)
+                }
                 else -> Formula.question(candidates, names.size, expanded)
             }
             phase = Phase.QUESTION

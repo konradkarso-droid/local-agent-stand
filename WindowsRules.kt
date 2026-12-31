@@ -231,6 +231,28 @@ internal class Formula private constructor(val id: String, val root: Term, val s
             return original
         }
 
+        private fun separatesAll(matches: List<Formula>, x: List<Int>): Boolean {
+            val seen = hashSetOf<Int>()
+            return matches.all { seen.add(it.value(x)) }
+        }
+
+        // R62–63. На следующем уточнении можно избежать ещё одного
+        // числового вопроса даже при подтверждении спорной строки.
+        // Вне полного разделения не меняем выбор R61.
+        fun resolveAll(current: List<Int>, matches: List<Formula>): List<Int> {
+            val pair = Joined.questions(current.size)
+            val choices = sequence {
+                yield(current)
+                yieldAll(pair)
+                for (row in pair) yieldAll(neighbours(row, -1))
+                for (k in 1..5) for (a in pair.indices) {
+                    val x = pair[a].zip(pair[1 - a]) { u, v -> u + k * v }
+                    if (x.all { it in 1..100 }) yield(x)
+                }
+            }
+            return choices.distinct().firstOrNull { separatesAll(matches, it) } ?: current
+        }
+
         // R58–59. Сохраняем срок каждой цели, которая раньше закрывалась
         // первым вопросом после «Проверь повтор». Второй вопрос пары F29
         // разделяет остаток. Соседа берём лишь при полном разделении.
@@ -239,8 +261,7 @@ internal class Formula private constructor(val id: String, val root: Term, val s
             val counts = matches.groupingBy { it.value(current) }.eachCount()
             if (counts.size == matches.size) return current
             for (row in Joined.questions(n)) for (x in neighbours(row, -1)) {
-                val seen = hashSetOf<Int>()
-                if (matches.all { seen.add(it.value(x)) }) return x
+                if (separatesAll(matches, x)) return x
             }
             val old = question(previous, n, expanded = true)
             if (old == current) return current
