@@ -30,6 +30,13 @@ class RepeatRoute(unittest.TestCase):
         guarded = build("guard")
         self.assertEqual(r55.r39.deadlines(guarded), r55.r39.deadlines(retried))
 
+    def test_automatic_expansion_survives_every_followup(self):
+        # Обычный каталог исключён ещё на открытой строке.
+        rows = ((1, 2), (1, 3), (2, 2), (2, 3))
+        route = r55.planner(lambda r, q: r[q[0]], {(9, 9)}, ((0,),), ((0,), (1,)),
+                            "window", Counter())
+        self.assertEqual(r55.r39.deadlines(route(rows)), dict.fromkeys(rows, 2))
+
     def test_zero_budget_for_previously_unique_rule(self):
         rows = ((4, 3), (4, 5))
         work = Counter()
@@ -53,3 +60,11 @@ class RepeatRoute(unittest.TestCase):
             self.assertTrue(all(len(set(row)) == n for row in rows["next"]))
             self.assertEqual(r55.probes(n)[1], (1,) + (0,)*(n-1))
             self.assertEqual(set(r55.probes(n)), set(engine.ordinary(n)))
+
+    def test_comparison_detects_missing_or_incorrect_values(self):
+        groups = {"old": {"right": 1}, "new": {"right": 1}}
+        data = [{"n": 3, "set": "F29", "results": {"window": groups, "explicit": groups}}]
+        rows = [f"3 F29 {i} 1 0 0 0 0 0 0 1" for i in range(2)]
+        self.assertEqual(r55.compare(rows, data)["first"], 0)
+        self.assertRaises(ValueError, r55.compare, rows[:1], data)
+        self.assertRaises(ValueError, r55.compare, rows[:1] + ["3 F29 1 0 0 1 0 0 0 0 1"], data)

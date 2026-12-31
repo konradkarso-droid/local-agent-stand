@@ -61,7 +61,7 @@ def planner(value, basic, ordinary, pair, mode, work):
         row = ask(group, False)
         return Node(group, row, tuple((y, plain(g, left-1)) for y, g in split(group, row)))
 
-    def route(group, left, initial):
+    def route(group, left, initial, expanded=False):
         old = tuple(t for t in group if t in basic)
         if mode == "guard" and initial and old:
             base = plain(old, left)
@@ -72,14 +72,14 @@ def planner(value, basic, ordinary, pair, mode, work):
                 work["proved"] += 1
                 return result
             work["fallback"] += 1
-        wide = mode == "explicit" or (not old and (initial or mode != "window"))
+        wide = expanded or mode == "explicit" or (not old and (initial or mode != "window"))
         live = group if wide else old
         if len(live) < 2 or not left:
             return Node(live)
         row = ask(live, wide)
         # Для всех возможных ответов строим продолжение, в том числе
         # остановку обычного окна, если все прежние варианты исключены.
-        return Node(live, row, tuple((y, route(g, left-1, False)) for y, g in split(group, row)))
+        return Node(live, row, tuple((y, route(g, left-1, False, wide)) for y, g in split(group, row)))
     return lambda group: route(group, 2, True)
 
 
@@ -145,10 +145,44 @@ def run(forge, n, trees, pair, starts):
     return reports
 
 
+def compare(rows, measurements):
+    """Сверить итоговые счётчики окна, отдельно вернуть цену различающего контроля."""
+    pending = {(str(m["n"]), m["set"], str(i)): (m["results"], group)
+               for m in measurements for i, group in enumerate(("old", "new"))}
+    counts = Counter()
+    for line in rows:
+        n, label, category, *values = line.split()
+        report, key = pending.pop((n, label, category))
+        numbers = list(map(int, values))
+        stats = report["window"][key]
+        expected = [stats.get(k, 0) for k in ("right", "wrong", "open", "weak", "questions")]
+        if (len(numbers) != 8 or numbers[:5] != expected or sum(numbers[5:7]) != expected[1]
+                or numbers[-1] != report["explicit"][key]["right"]):
+            raise ValueError(f"{n} {label} {key} — не совпали результаты окна")
+        counts["first"] += numbers[5]
+        counts["second"] += numbers[6]
+    if pending:
+        raise ValueError("Неполный протокол окна")
+    return counts
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--forge", type=Path, required=True)
-    forge = study.load_forge(parser.parse_args().forge)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--starts", action="store_true")
+    mode.add_argument("--forge", type=Path)
+    mode.add_argument("--compare", type=Path, nargs=2, metavar=("RESULTS", "WINDOW"))
+    args = parser.parse_args()
+    if args.starts:
+        for n in (3, 4):
+            for name, rows in openings(n).items():
+                print(n, name, *(",".join(map(str, row)) for row in rows))
+        return
+    if args.compare:
+        data, window = (file.read_text(encoding="utf-8").splitlines() for file in args.compare)
+        print(dict(compare(window, map(json.loads, data))))
+        return
+    forge = study.load_forge(args.forge)
     for n in (3, 4):
         trees = engine.catalogue(forge, n)
         pair = engine.prepare_pair(forge, n, trees, positive_examples=True).inputs
