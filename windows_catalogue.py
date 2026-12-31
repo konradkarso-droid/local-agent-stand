@@ -5,14 +5,11 @@ import sys
 import zipfile
 
 
-def postfix(tree):
-    if type(tree) is int:
-        return "abcd"[tree]
-    op, a, b = tree
-    return postfix(a) + postfix(b) + op
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from construction.bindings import postfix, assemblies
 
 
-def build(src, jar):
+def build(src, jar, *, compose=False):
     sys.path.insert(0, str(src / "tools/forge/desktop"))
     import program_build as forge
     classes, dispatcher = [], []
@@ -39,10 +36,15 @@ def build(src, jar):
 
 
     code = "package com.uroboros.calculator\n\n" + "\n".join(classes)
-    code += "\nfun calculate(id: String, x: List<Int>): Int = when (id) {\n"
+    entry = "internal fun compiledRule" if compose else "fun calculate"
+    code += f"\n{entry}(id: String, x: List<Int>): Int = when (id) {{\n"
     code += "\n".join(dispatcher) + '\n    else -> error("unknown rule")\n}\n'
+    if compose:
+        code += ("\nfun calculate(id: String, x: List<Int>): Int =\n"
+                 "    if (id.length == 2 * x.size + 1) Joined.calculate(id, x) else compiledRule(id, x)\n")
+        (jar.parent / "compositions.tsv").write_text(assemblies(forge), encoding="ascii", newline="\n")
     (jar.parent / "CompiledRules.kt").write_text(code, encoding="utf-8")
 
 
 if __name__ == "__main__":
-    build(Path(sys.argv[1]), Path(sys.argv[2]))
+    build(Path(sys.argv[1]), Path(sys.argv[2]), compose=True)

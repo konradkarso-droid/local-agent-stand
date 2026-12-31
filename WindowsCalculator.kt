@@ -36,7 +36,7 @@ internal class CalculatorOrder(
     init {
         require(labels.size in 3..4 && labels.distinct().size == labels.size)
         require(labels.all { namePattern.matches(it) })
-        require(Formula.all(labels.size).any { it.root === formula.root && it.id == formula.id })
+        require(Formula.all(labels.size, formula.repeated).any { it.root === formula.root && it.id == formula.id })
         require(examples.isNotEmpty() && controls.isNotEmpty() && rows.size <= 16)
         require(rows.all { it.inputs.size == labels.size && it.inputs.all { n -> n in -100..100 } })
         require(rows.distinctBy { it.inputs }.size == rows.size)
@@ -49,7 +49,7 @@ internal class CalculatorOrder(
 
     override fun wire(): String {
         val batch = rows.joinToString(",") { formula.plan.inputs(it.inputs).joinToString(",", "[", "]") }
-        return """["CALC1","${formula.plan.rule}",[$batch]]"""
+        return """["${formula.protocol}","${formula.plan.rule}",[$batch]]"""
     }
 
     override fun checked(reply: String): VerifiedCalculation {
@@ -58,7 +58,7 @@ internal class CalculatorOrder(
             check(compiled == formula.value(it.inputs))
             compiled
         }
-        check(reply == predictions.joinToString(" ", "CALC1 "))
+        check(reply == predictions.joinToString(" ", "${formula.protocol} "))
         if (rows.any { !formula.agrees(it) }) throw ControlMismatch()
         return VerifiedCalculation(labels, formula, examples, count, parent)
     }
@@ -75,6 +75,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
     private var phase = Phase.IDLE
     private var names = emptyList<String>()
     private var discount: Discount? = null
+    private var expanded = false
     private var missing: DiscountTerms? = null
     private var thresholdChoices: DiscountChoices? = null
     private val openLimit get() = if (discount == null && missing == null) 15 else 12
@@ -110,6 +111,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         source = snapshot
         names = snapshot.state.labels
         discount = snapshot.state.formula.discount
+        expanded = snapshot.state.formula.repeated
         examples.addAll(snapshot.state.examples)
         phase = Phase.ERROR
         return Reply("Сверил программу ${snapshot.revision.take(12)}. По сохранённой формуле " +
@@ -122,6 +124,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
     fun clear() {
         phase = Phase.IDLE
         names = emptyList()
+        expanded = false
         discount = null
         missing = null
         thresholdChoices = null
@@ -145,7 +148,9 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         if (!active) {
             if (direction(text) != "program") return null
             phase = Phase.NAMES
+            expanded = Regex("""(?iu)\b(?:с повтором|используй дважды|одну величину дважды)\b""").containsMatchIn(text)
             return Reply("Какие величины участвуют? Назови три или четыре через пробел. Например, цена количество доставка скидка. " +
+                "Если одна величина может использоваться дважды, добавь после названий «; повтор». " +
                 "Если скидку нужно вычислять, напиши, например, «цена количество доставка; скидка 4 если цена >= 10 и количество >= 3». Можно также задать максимум через <=. Вместо неизвестного порога поставь знак вопроса.")
         }
         val word = text.lowercase().trimEnd('.', '!')
@@ -195,7 +200,9 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             if (labels.size !in 3..4 || labels.any { !namePattern.matches(it) } ||
                 labels.distinctBy { it.lowercase() }.size != labels.size)
                 return Reply("Нужны три или четыре разных коротких названия без пробелов.")
-            if (';' in text) {
+            if (text.substringAfter(';', "").trim().lowercase() == "повтор") expanded = true
+            else if (';' in text) {
+                if (expanded) return Reply("Скидка и повтор в одном заказе пока недоступны. Укажи только названия или отмени заказ.")
                 if (labels.size != 3) return Reply("Для вычисляемой скидки нужны три величины до знака «;».")
                 val terms = DiscountTerms.parse(text.substringAfter(';'), labels)
                     ?: return Reply("Повтори названия и условие. Например, «цена количество доставка; скидка 4 если цена >= 10 и количество >= 3». " +
@@ -208,6 +215,9 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             if (discount != null || missing != null) return Reply("Дай примеры в порядке ${names.joinToString(", ")}. " +
                 "Целые входы от −100 до 100. После знака = укажи итог с учётом скидки. " +
                 "По одному на строку, затем пустая строка. Четыре места оставлю для контроля порогов.")
+            if (expanded) return Reply("Разрешил повтор одной величины. Какую использовать дважды и нужен ли " +
+                "повтор, проверю по результатам. Вводи каждое значение один раз в порядке ${names.joinToString(", ")}. " +
+                "Целые числа от −100 до 100, затем = и итог. После примеров нажми Enter на пустой строке.")
             val example = if (labels.size == 3) "12 3 5 = 41" else "12 3 5 2 = 39"
             return Reply("Дай примеры в порядке ${names.joinToString(", ")}. Входы от −100 до 100, целые. " +
                 "По одному на строку, например $example. В конце нажми Enter на пустой строке.")
@@ -256,7 +266,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
                 // ответы не удаляем, даже если нашлась единственная спорная строка.
                 val suspect = examples.indices.reversed().firstOrNull { i ->
                     editable(i, current) && CalculatorBoards.start(
-                        names.size, examples.filterIndexed { k, _ -> k != i } + answer, discount
+                        names.size, examples.filterIndexed { k, _ -> k != i } + answer, discount, expanded
                     ).rules.isNotEmpty()
                 }
                 val suggestion = suspect?.let { i ->
@@ -359,7 +369,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             question = emptyList()
             return clarify(options)
         }
-        val next = if (initial) CalculatorBoards.start(names.size, revised, discount)
+        val next = if (initial) CalculatorBoards.start(names.size, revised, discount, expanded)
             else current.before(editing).answer(replacement)
         if (next.rules.isEmpty()) return Reply("Эта правка исключает все варианты. Примеры сохранил. Попробуй ещё раз или напиши «Назад».")
         examples.clear()
@@ -368,14 +378,24 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         return search(next)
     }
 
-    private fun search(state: CalculatorBoards = CalculatorBoards.start(names.size, examples, discount)): Reply {
+    private fun search(state: CalculatorBoards = CalculatorBoards.start(names.size, examples, discount, expanded)): Reply {
         check(state.size == examples.size && controls.isEmpty())
         boards = state
         val candidates = state.rules
-        if (candidates.isEmpty()) return stop("Нет подходящей формулы. Проверь примеры. Пока доступны +, − и × с однократным использованием каждой величины.")
+        if (candidates.isEmpty()) {
+            if (!expanded && discount == null && missing == null) {
+                expanded = true
+                val next = search()
+                if (active) return next.copy(text = "Без повтора подходящей формулы нет. " +
+                    "Проверяю варианты, в которых одна величина встречается дважды. " + next.text)
+                return next
+            }
+            return stop("Нет подходящей формулы. Проверь примеры. Доступны +, − и ×, " +
+                if (expanded) "включая один повтор." else "каждая величина один раз.")
+        }
         if (candidates.size > 1) {
             if (examples.size >= openLimit) return stop("Осталось несколько формул. Не могу выбрать без новой подсказки.")
-            question = Formula.question(candidates, names.size)
+            question = Formula.question(candidates, names.size, expanded)
             phase = Phase.QUESTION
             return Reply(questionText(state))
         }
@@ -404,13 +424,38 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             "Ремонт копии. Исходная версия даст ${source!!.state.formula.value(failure!!.inputs)}, " +
             "ожидается ${failure!!.expected}. Сначала воспроизведу расхождение, затем проверю новую версию. " +
             "Две пробы без модели, до пяти минут на серию без повтора. Оригинал сохраню. "
-        return Reply("План калькулятора\n${checkNotNull(selected).format(names)}\n" +
+        val formula = checkNotNull(selected)
+        val reuse = if (formula.repeated) {
+            val slot = names.indices.single { i -> formula.id.count { it == 'a' + i } == 2 }
+            "Величину «${names[slot]}» использую дважды. Вводить её нужно один раз. "
+        } else ""
+        return Reply("План калькулятора\n${formula.format(names)}\n" + reuse +
             "Открытых примеров — ${examples.size}, контрольных — ${controls.size}. " +
             action + "Температура неизвестна. " +
             "При совпадении сам проверю ещё один пример в памяти окна без нового запуска. " +
             "Предложу сохранить программу и сверю этот пример перед выдачей. " +
             "Напиши «Подтверждаю» в течение пяти минут или «Отмена».")
     }
+}
+
+/** Примеры для проверки упакованного окна. Сторону вводят один раз. */
+internal fun sampleRepeat(four: Boolean, wrong: Boolean = false): ConfirmedOrder<VerifiedCalculation> {
+    val chat = CalculatorDialogue()
+    fun say(line: String) = checkNotNull(chat.receive(line)).also { check(it.permit == null) }.text
+    say("Сделай калькулятор стоимости панели")
+    if (four) {
+        say("сторона цена доставка скидка; повтор")
+        say("4 3 7 5 = 50")
+        say("6 2 4 1 = 75")
+    } else {
+        say("сторона цена доставка")
+        say("4 3 7 = 55")
+    }
+    check("контрольный пример" in say(""))
+    val answer = (if (four) 12 else 19) + if (wrong) 1 else 0
+    say((if (four) "3 2 1 7" else "3 2 1") + " = $answer")
+    check("«сторона» использую дважды" in say(""))
+    return checkNotNull(chat.receive("Подтверждаю")?.permit)
 }
 
 internal fun sampleDiscount(wrong: Int = -1): ConfirmedOrder<VerifiedCalculation> {

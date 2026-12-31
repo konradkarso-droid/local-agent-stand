@@ -919,6 +919,8 @@ fun main(args: Array<String>) {
             }
             checkDelivery("discount", sampleInferredDiscount())
             checkDelivery("range", sampleDeliveryRange())
+            checkDelivery("square", sampleRepeat(false))
+            checkDelivery("joined", sampleRepeat(true))
         } catch (e: Exception) {
             kotlin.system.exitProcess(4)
         }

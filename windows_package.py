@@ -19,8 +19,8 @@ MAIN = "com.uroboros.will.tasks.WindowsPlanKt"
 MODULES = "java.desktop,java.logging,java.management,java.naming,java.sql,jdk.charsets,jdk.unsupported"
 
 
-BOUNDARY = "29bff6a93a7e530980bada05bcaa04066e3fbe3b"
-BOUNDARY_FILES = "1df0be55901fdc2e98aa68f9c09907ef43f829b6566fad6b23df8575c4842ac5"
+BOUNDARY = "1a6c633b83473b907f050ec3365732673de66c17"
+BOUNDARY_FILES = "177a659997e89e31ff3e7c91431a1d126d7e3e5d753fb3003a90be2f37db487b"
 
 
 def check_probes(root, kotlin, env, jars):
@@ -34,6 +34,7 @@ def check_probes(root, kotlin, env, jars):
                     "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", kotlin,
                     "-Xfriend-paths=" + str(core), "-cp", cp, "-d", probe,
                     start.ROOT / "tests/HistoryProbe.kt", start.ROOT / "tests/StockProbe.kt",
+                    start.ROOT / "tests/JoinedProbe.kt",
                     start.ROOT / "tests/WindowsProbe.kt", start.ROOT / "tests/WindowsRevision.kt",
                     start.ROOT / "tests/WindowsSpectrum.kt", start.ROOT / "tests/ExperimentProbe.kt",
                     start.ROOT / "communication/Receipt.kt", start.ROOT / "communication/OrderProbe.kt"],
@@ -42,6 +43,9 @@ def check_probes(root, kotlin, env, jars):
                     "com.uroboros.will.tasks.WindowsProbeKt", root], env=env, check=True, timeout=90)
     subprocess.run(["java", "-Xmx128m", "-cp", cp + os.pathsep + str(probe),
                     "com.uroboros.will.tasks.OrderProbeKt"], env=env, check=True, timeout=30)
+    subprocess.run(["java", "-Xmx384m", "-Dfile.encoding=UTF-8", "-Djava.awt.headless=true",
+                    "-cp", cp + os.pathsep + str(probe), "com.uroboros.will.tasks.JoinedProbeKt", root],
+                   env=env, check=True, timeout=60)
     stock_restart(root / "stock-probe/Moved stock", probe, env)
 
 
@@ -237,7 +241,7 @@ def build(offline=None, *, check_only=False):
             copy_dir.rename(fixed)
             subprocess.run([fixed / "Calculator.exe", "--check-repair"], cwd=fixed, check=True, timeout=60)
             subprocess.run([moved / "Calculator.exe", "--check"], cwd=moved, check=True, timeout=60)
-            for name in ("discount", "range"):
+            for name in ("discount", "range", "square", "joined"):
                 (conditional,) = (proof / name).glob("Calculator-*")
                 subprocess.run([conditional / "Calculator.exe", "--check-" + name], cwd=conditional,
                                check=True, timeout=60)
