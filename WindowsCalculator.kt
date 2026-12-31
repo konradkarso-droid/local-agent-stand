@@ -76,6 +76,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
     private var names = emptyList<String>()
     private var discount: Discount? = null
     private var expanded = false
+    private var alternatives = emptyList<Formula>()
     private var missing: DiscountTerms? = null
     private var thresholdChoices: DiscountChoices? = null
     private val openLimit get() = if (discount == null && missing == null) 15 else 12
@@ -125,6 +126,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         phase = Phase.IDLE
         names = emptyList()
         expanded = false
+        alternatives = emptyList()
         discount = null
         missing = null
         thresholdChoices = null
@@ -238,6 +240,20 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
                 else "Проверяю исходное расхождение и новую версию в Песочнице…",
                 ConfirmedOrder.fromDialog(order, before), before, original)
         }
+        if (!expanded && discount == null && (phase == Phase.QUESTION || phase == Phase.CONTROL) &&
+            word in setOf("с повтором", "проверь повтор", "проверить повтор", "разрешить повтор")) {
+            if (controls.isNotEmpty()) return Reply("Контроль уже начат. Для смены поиска отмени заказ. " +
+                "Контрольные ответы не переношу в открытые примеры.")
+            if (examples.size >= openLimit) return Reply("Нет места для новых уточнений. Оставил прежний план.")
+            // Повторяем только принятые открытые строки с исходной границей правки.
+            val start = checkNotNull(boards).initialSize
+            var next = CalculatorBoards.start(names.size, examples.take(start), expanded = true)
+            for (row in examples.drop(start)) next = next.answer(row)
+            expanded = true
+            selected = null
+            alternatives = emptyList()
+            return search(next)
+        }
         if (phase == Phase.EDIT) return edit(text)
         if (phase == Phase.QUESTION) {
             val current = checkNotNull(boards)
@@ -272,8 +288,12 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
                 val suggestion = suspect?.let { i ->
                     " Можно перепроверить №${i + 1} (${examples[i].line()}). Для этого напиши «Исправить ${i + 1}»."
                 } ?: " Чтобы изменить прежнюю строку, напиши «Примеры»."
-                return Reply("Этот ответ исключает все варианты. Вернулся к вопросу. " +
-                    questionText(current) + suggestion)
+                val wider = if (!expanded && discount == null && examples.size < openLimit &&
+                    Formula.all(names.size, true).any { it.repeated && it.agrees(answer) && examples.all(it::agrees) })
+                    " С повтором величины есть решение. Напиши «Проверь повтор». Спорный ответ пока не принят."
+                else ""
+                return Reply("Этот ответ исключает все варианты текущего поиска. Вернулся к вопросу. " +
+                    questionText(current) + wider + suggestion)
             }
             examples.add(answer)
             return search(next)
@@ -290,6 +310,13 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             return Reply("Такие входы уже были. Дай другой пример или отмени заказ.")
         rows.add(row)
         if (examples.size + controls.size == if (open) openLimit else 16) return if (open) finishOpen() else plan()
+        if (!open && alternatives.isNotEmpty()) {
+            val formula = checkNotNull(selected)
+            // Здесь важны только координаты. Ожидаемые ответы контроля остаются закрытыми.
+            alternatives = alternatives.filter { it.value(row.inputs) == formula.value(row.inputs) }
+            if (alternatives.isNotEmpty()) return Reply("Принял. На этих входах остаются совпадения. " +
+                contrast(formula) + " Ещё пример или пустая строка для продолжения.")
+        }
         return Reply("Принял. Ещё пример или пустая строка для продолжения.")
     }
 
@@ -406,8 +433,24 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             return boundaryQuestion()
         }
         phase = Phase.CONTROL
-        return Reply("Две доски согласовали одну формулу. Дай отдельный контрольный пример с новыми входами. " +
-            "Использую его только для проверки. Затем отправь пустую строку.")
+        alternatives = if (expanded) emptyList() else Formula.all(names.size, true).filter { candidate ->
+            candidate.repeated && examples.all(candidate::agrees)
+        }
+        val hint = if (alternatives.isEmpty()) "" else {
+            val option = if (examples.size < openLimit) " До контроля можно написать «Проверь повтор»." else ""
+            " С повтором величины подходят ещё варианты." + option + " " + contrast(candidates.single())
+        }
+        return Reply("Две доски согласовали одну формулу в текущем поиске." + hint +
+            " Дай отдельный контрольный пример с новыми входами. Использую его только для проверки. " +
+            "Затем отправь пустую строку.")
+    }
+
+    private fun contrast(simple: Formula): String {
+        // Пара F29 различает любые два правила. Хотя бы один вопрос различает
+        // оставшегося соперника и потому ещё не встречался в этом диалоге.
+        val probes = com.uroboros.calculator.Joined.questions(names.size)
+        val x = probes.maxBy { row -> alternatives.count { it.value(row) != simple.value(row) } }
+        return "Для различения попробуй входы ${x.joinToString(" ")}."
     }
 
     private fun boundaryQuestion(): Reply {
@@ -429,7 +472,10 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             val slot = names.indices.single { i -> formula.id.count { it == 'a' + i } == 2 }
             "Величину «${names[slot]}» использую дважды. Вводить её нужно один раз. "
         } else ""
-        return Reply("План калькулятора\n${formula.format(names)}\n" + reuse +
+        val warning = if (alternatives.isEmpty()) "" else
+            "Контроль не отличает эту формулу от вариантов с повтором. Подтверждай, только если " +
+            "каждая величина используется один раз. Иначе отмени заказ и укажи «с повтором». "
+        return Reply("План калькулятора\n${formula.format(names)}\n" + reuse + warning +
             "Открытых примеров — ${examples.size}, контрольных — ${controls.size}. " +
             action + "Температура неизвестна. " +
             "При совпадении сам проверю ещё один пример в памяти окна без нового запуска. " +

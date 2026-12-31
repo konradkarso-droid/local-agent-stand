@@ -71,7 +71,61 @@ private fun questions(n: Int) {
     check(!chat.active)
 }
 
+private fun ambiguity() {
+    val chat = CalculatorDialogue()
+    fun say(s: String) = checkNotNull(chat.receive(s)).also { check(it.permit == null) }.text
+    fun start() {
+        say("Сделай калькулятор")
+        say("длина ширина цена")
+        say("4 3 7 = 19")
+        val message = say("")
+        check("Проверь повтор" in message && "Для различения" in message)
+    }
+    fun inputs(text: String) = text.substringAfter("на входах ").substringBefore('?').split(' ').map(String::toInt)
+
+    // a*b+c и a*c-b*b дают 19 одновременно, а в нуле обе дают 0.
+    start()
+    val weak = say("0 0 0 = 0")
+    check("остаются совпадения" in weak && "Контроль уже начат" in say("Проверь повтор"))
+    check("Контроль не отличает" in say(""))
+    say("Отмена")
+    start()
+    check(say("0 0 0 = 90") == weak)
+    say("Отмена")
+    start()
+    val probe = say("Проверь повтор")
+    val (a, b, c) = inputs(probe)
+    check("контрольный пример" in say((a*c-b*b).toString()))
+    say("2 3 8 = 7")
+    val plan = say("")
+    check("дважды" in plan && "Контроль не отличает" !in plan)
+    val order = checkNotNull(chat.receive("Подтверждаю")?.permit).order
+    check(order.checked("CALC2 19 ${a*c-b*b} 7").formula.id == "ac*bb*-")
+
+    // Отклонённый ответ не входит в новый поиск и не занимает место контроля.
+    say("Сделай калькулятор")
+    say("сторона цена доставка")
+    say("0 0 0 = 0")
+    val x = inputs(say(""))
+    val guess = Formula.all(3, true).first { t ->
+        t.repeated && Formula.all(3).none { it.value(x) == t.value(x) }
+    }
+    check("Спорный ответ пока не принят" in say(guess.value(x).toString()))
+    var reply = say("С повтором")
+    var questions = 0
+    while ("Какой ответ" in reply) {
+        check(++questions <= 2)
+        reply = say(guess.value(inputs(reply)).toString())
+    }
+    check("контрольный пример" in reply)
+    say("7 9 11 = " + guess.value(listOf(7, 9, 11)))
+    say("")
+    val raw = checkNotNull(chat.receive("Подтверждаю")?.permit).order.wire()
+    check(x.joinToString(",", "[", "]") !in raw)
+}
+
 fun main(args: Array<String>) {
+    ambiguity()
     val root = Files.createDirectory(Path.of(args.single()).resolve("repeat-probe")).toRealPath()
     for (n in 3..4) {
         val all = Formula.all(n, expanded = true)
