@@ -124,7 +124,88 @@ private fun ambiguity() {
     check(x.joinToString(",", "[", "]") !in raw)
 }
 
+private fun distinctControl() {
+    val chat = CalculatorDialogue()
+    fun say(s: String) = checkNotNull(chat.receive(s)).also { check(it.permit == null) }.text
+    fun start(names: String, row: String): String {
+        say("Сделай калькулятор")
+        say(names)
+        say(row)
+        return say("")
+    }
+
+    // Каждая из двух строк F29 по отдельности оставляла соперника.
+    // (b-d)*c+a и (a-c)*(d-b)-a дают -12 и затем -17 на старой подсказке.
+    val hint = start("цена длина вес срок", "8 9 10 11 = -12")
+    check("входы 5 16 11 19." in hint)
+    check("остаются совпадения" !in say("5 16 11 19 = -28"))
+    check("Контроль не отличает" !in say(""))
+    say("Отмена")
+
+    fun last(row: String): String {
+        start("цена длина вес", "4 3 7 = 19")
+        for (i in 1..14) check("остаются совпадения" in say("$i 0 0 = 0"))
+        return say(row).also { check("контрольных — 15" in it) }
+    }
+    check("Контроль не отличает" in last("15 0 0 = 0"))
+    say("Отмена")
+    val clear = last("2 3 8 = 14")
+    check("Контроль не отличает" !in clear)
+    say("Отмена")
+    check(last("2 3 8 = 7") == clear)
+    val bad = checkNotNull(chat.receive("Подтверждаю")?.permit).order
+    check(runCatching { bad.checked("CALC1 19 " + "0 ".repeat(14) + "14") }.exceptionOrNull() is ControlMismatch)
+
+    // У прежнего вопроса не теряем ни одной цели, различимой сразу.
+    val row = listOf(1, 1, 1)
+    val live = Formula.all(3, true).filter { it.value(row) == 0 }
+    val old = Formula.question(live.filterNot { it.repeated }, 3)
+    val singletons = live.groupBy { it.value(old) }.values.mapNotNull { it.singleOrNull() }
+    val probe = listOf(15, 9, 14)
+    check("на входах 15 9 14?" in start("цена длина вес", "1 1 1 = 0"))
+    for (f in live.filterNot { it.repeated } + singletons)
+        check(live.single { it.value(probe) == f.value(probe) } == f)
+    say("Отмена")
+
+    // На втором вопросе по отдельности не хватало даже соседей F29.
+    val first = listOf(2, 3, 5, 7)
+    val second = listOf(90, 47, 51, 69)
+    check("на входах 2 3 5 7?" in start("цена длина вес срок", "0 0 0 0 = 0"))
+    check("на входах 90 47 51 69?" in say("3"))
+    val remaining = Formula.all(4, true).filter { it.plan.run(first) == 3 }
+    check(remaining.size == 64 && remaining.map { it.plan.run(second) }.distinct().size == 64)
+    val target = remaining.first { it.repeated }
+    check("Верно, с повтором" in say(target.plan.run(second).toString()))
+    check("контрольный пример" in say("Верно, с повтором"))
+    val held = listOf(-7, 11, 13, -17)
+    say(Example(held, target.plan.run(held)).line())
+    say("")
+    val order = checkNotNull(chat.receive("Подтверждаю")?.permit).order
+    check(order.checked("CALC2 0 3 ${target.plan.run(second)} ${target.plan.run(held)}").formula == target)
+
+    // a*(a+b+c) делит ответ 6 с простыми правилами и совпадает на 1 0 0.
+    fun dispute() {
+        check("на входах 16 9 14?" in start("цена длина вес", "1 2 3 = 6"))
+        val rejected = say("624")
+        check("16 9 14 = 624" in rejected && "Верно, с повтором" in rejected)
+    }
+    dispute()
+    check("624" !in say("Примеры"))
+    check("на входах 16 9 14?" in say("Верно, с повтором"))
+    check("Верно, с повтором" !in say("2147483647"))
+    say("Отмена")
+    dispute()
+    check("контрольный пример" in say("Верно, с повтором"))
+    check("Такие входы" in say("16 9 14 = 624"))
+    say("2 3 8 = 26")
+    check("Открытых примеров — 2" in say(""))
+    val good = checkNotNull(chat.receive("Подтверждаю")?.permit).order
+    check(good.wire().endsWith("[[1,2,3],[16,9,14],[2,3,8]]]"))
+    check(good.checked("CALC2 6 624 26").formula.id == "aab+c+*")
+}
+
 fun main(args: Array<String>) {
+    distinctControl()
     ambiguity()
     val root = Files.createDirectory(Path.of(args.single()).resolve("repeat-probe")).toRealPath()
     for (n in 3..4) {

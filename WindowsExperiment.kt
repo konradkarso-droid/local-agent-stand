@@ -60,10 +60,8 @@ internal class FormulaExperiment private constructor(
             val discounted = open.indices.filter { (selected.discount?.apply(open[it].inputs) ?: 0) > 0 }
             for (index in (matching + discounted).distinct()) {
                 val row = open[index].inputs
-                for (field in row.indices) for (delta in listOf(1, -1)) {
-                    val x = row.toMutableList()
-                    x[field] += delta
-                    if (x[field] in -100..100 && !occupied(x) && selected.value(x) != rival.value(x))
+                for (x in Formula.neighbours(row)) {
+                    if (!occupied(x) && selected.value(x) != rival.value(x))
                         return index to x
                 }
             }

@@ -227,22 +227,35 @@ private fun checkCorrection(directory: java.nio.file.Path, book: OrderJournal) {
         check(reply.permit == null && reply.before == null)
         return reply.text
     }
-    fun begin() {
+    // На 2 3 5 оба правила a+b-c и c-a-b дают ноль. Проверяем
+    // различимость и сохранение заданного вопроса, без привязки к
+    // старой подсказке 1 0 0 или к конкретной версии выбора входов.
+    fun inputs(reply: String): List<Int> {
+        check("Осталось формул — 2." in reply && "на входах " in reply)
+        val x = reply.substringAfter("на входах ").substringBefore('?').split(' ').map(String::toInt)
+        check(x.size == 3 && x.all { it in -100..100 } && x[0] + x[1] != x[2])
+        return x
+    }
+    fun begin(): List<Int> {
         say("Сделай калькулятор")
         say("ширина длина высота")
         say("0 0 0 = 0")
         check("2 3 5?" in say(""))
-        check("1 0 0?" in say("0"))
+        return inputs(say("0"))
     }
-    begin()
-    // Два оставшихся правила дают 1 и −1. Ноль невозможен для обоих.
-    check("№2" in say("0"))
-    check("1 0 0?" in say("Подтверждаю"))
-    check("1 0 0?" in say("Исправить 400"))
+    val x = begin()
+    // Подставляем ответ третьего правила, согласного с первой строкой.
+    // Это сохраняет проверку подсказки исправить именно вторую строку.
+    val expected = x[0] + x[1] - x[2]
+    val other = listOf(x[0] * x[1] * x[2], x.sum(), x[0] - x[1] + x[2], x[1] + x[2] - x[0])
+        .first { it != expected && it != -expected }
+    check("№2" in say(other.toString()))
+    check(inputs(say("Подтверждаю")) == x)
+    check(inputs(say("Исправить 400")) == x)
     check("2 3 5 = 0" in say("Исправить 2"))
     check("исключает" in say("999"))
-    check("1 0 0?" in say("Назад"))
-    check("контрольный" in say("1"))
+    check(inputs(say("Назад")) == x)
+    check("контрольный" in say(expected.toString()))
     say("Отмена")
     check(!chat.active)
 
@@ -269,7 +282,7 @@ private fun checkCorrection(directory: java.nio.file.Path, book: OrderJournal) {
 
     chat.repair(source)
     say("2 3 5 = 0")
-    check("1 0 0?" in say("Условие изменилось"))
+    inputs(say("Условие изменилось"))
     say("0")
     check("доступного" in say("Исправить 1"))
     say("Исправить 2")
