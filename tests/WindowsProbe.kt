@@ -426,6 +426,7 @@ private fun checkMemoryWatch() {
 
 fun main(args: Array<String>) {
     checkMemoryWatch()
+    checkStock(java.nio.file.Path.of(args.single()))
     checkStageButtons()
     checkWindowStop(java.nio.file.Path.of(args.single()))
     checkDesktopInitiative(java.nio.file.Path.of(args.single()))

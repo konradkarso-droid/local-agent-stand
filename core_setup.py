@@ -12,8 +12,8 @@ import forge_setup as forge
 
 
 # Ядро диалога и инструменты сборки обновляются независимо.
-REVISION = "2c9769d71851671fb8cca84604dde2a73f8ef2ae"
-SOURCES = "d06af33793fa6742e200b6b8dafdeca113879c143c9ed6b0cd63e379c917dcc5"
+REVISION = "5f21573391f0fce4f975156fcb25edf4c61f2782"
+SOURCES = "0f6f6dec39b38028ddc12b4f8e024808a615ffeae0f2c4bc2e6293fe6cbadfb5"
 JSON_SHA = "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed"
 SRC = "app/src/main/java/com/uroboros"
 MODELS = ("gguf_lib/src/main/java", "whisper_lib/src/main/java")
@@ -66,7 +66,7 @@ def assemble(src, out, env, *, planner=False, product=None):
                    start.ROOT / "WindowsDelivery.kt", start.ROOT / "WindowsRepair.kt",
                    start.ROOT / "WindowsCycle.kt", start.ROOT / "WindowsJournal.kt", start.ROOT / "WindowsModel.kt",
                    start.ROOT / "WindowsProgress.kt", start.ROOT / "WindowsWorkspace.kt",
-                   start.ROOT / "WindowsGlass.kt",
+                   start.ROOT / "WindowsGlass.kt", start.ROOT / "WindowsStock.kt",
                    start.ROOT / "WindowsMemory.kt", start.ROOT / "WindowsStudy.kt", start.ROOT / "WindowsFalcon.kt"]
     subprocess.run(command, cwd=src, env=env, check=True, timeout=600)
     subprocess.run(["jar", "--create", "--file", out / "alexander.jar", "-C", classes, "."],

@@ -15,8 +15,8 @@ import java.util.concurrent.TimeUnit
 internal class OrderJournal(private val directory: Path) {
     enum class Kind(val title: String, val probes: Int) {
         CHAIN("Расчёт", 1), FALCON("Проба Falcon-H1", 1),
-        CREATE("Создание калькулятора", 1), REPAIR("Ремонт копии", 2);
-        val delivery get() = this == CREATE || this == REPAIR
+        STOCK("Складской журнал", 1), CREATE("Создание калькулятора", 1), REPAIR("Ремонт копии", 2);
+        val delivery get() = this == CREATE || this == REPAIR || this == STOCK
     }
 
     // В журнал попадает только одна из известных причин, без текста ошибки и данных задания.
@@ -130,7 +130,7 @@ internal class OrderJournal(private val directory: Path) {
         private var stage = Stage()
         private val start = System.nanoTime()
         private var prefix = ByteArray(0)
-        private var calculation: VerifiedCalculation? = null
+        private var calculation: VerifiedProduct? = null
         private var source: Original? = null
         private var experiment: FormulaExperiment? = null
 
@@ -155,8 +155,18 @@ internal class OrderJournal(private val directory: Path) {
 
         @Synchronized fun experimentReport() = checkNotNull(experiment).report
 
+        @Synchronized fun verified(result: VerifiedStock) {
+            check(kind == Kind.STOCK)
+            append("VERIFIED")
+            calculation = result
+        }
+
+        @Synchronized fun requireDelivery(result: VerifiedStock) {
+            check(kind == Kind.STOCK && stage.event == "VERIFIED" && result === calculation)
+        }
+
         @Synchronized fun verified(result: VerifiedCalculation, original: Original?, study: FormulaExperiment) {
-            check(kind.delivery && (kind == Kind.REPAIR) == (original != null))
+            check(kind in setOf(Kind.CREATE, Kind.REPAIR) && (kind == Kind.REPAIR) == (original != null))
             check(result.parent == original?.revision)
             append("VERIFIED")
             calculation = result

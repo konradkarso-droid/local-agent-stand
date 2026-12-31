@@ -66,7 +66,7 @@ internal class CalculatorOrder(
 
 internal data class VerifiedCalculation(
     val labels: List<String>, val formula: Formula, val examples: List<Example>, val controlCount: Int, val parent: String? = null
-)
+) : VerifiedProduct
 
 internal val namePattern = Regex("""[\p{L}][\p{L}0-9_]{0,23}""")
 

@@ -1,6 +1,7 @@
 package com.uroboros.will.tasks
 
 import com.uroboros.memory.*
+import com.uroboros.stock.StockJournal
 import org.json.JSONObject
 import java.nio.file.Files
 import java.nio.file.Path
@@ -66,8 +67,7 @@ internal object Delivery {
         return files
     }
 
-    private fun sourceArchive(folder: Path, verified: VerifiedCalculation, key: String): Path {
-        val files = files(verified, key)
+    private fun sourceArchive(folder: Path, files: Map<String, String>): Path {
         ZipOutputStream(Files.newOutputStream(folder.resolve("sources.zip"), CREATE_NEW)).use { zip ->
             for ((path, text) in files) {
                 zip.putNextEntry(ZipEntry(path))
@@ -77,20 +77,57 @@ internal object Delivery {
         }
         Files.writeString(folder.resolve("receipt.json"), files.getValue("receipt.json"), CREATE_NEW)
         val app = if (Files.isDirectory(folder.resolve("app"))) "app" else "lib/app"
-        return Files.writeString(folder.resolve(app).resolve("calculation.txt"), files.getValue("calculation.txt"), CREATE_NEW)
+        return folder.resolve(app)
     }
 
-    fun save(verified: VerifiedCalculation, selected: Path, worker: ChainProcess, original: Original? = null): Path {
+    private fun prepareStock(stage: Path, key: String, result: VerifiedStock) {
+        val files = mutableMapOf<String, String>()
+        for (name in listOf("StockJournal.kt", "StockWindow.kt"))
+            files[name] = checkNotNull(javaClass.getResourceAsStream("/$name"))
+                .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        files[StockJournal.PLAN] = StockJournal(stage, result.unit).descriptor
+        files["README.txt"] = """
+            Складской журнал одного товара. Открой StockJournal.exe в папке программы.
+            Единица — ${result.unit}. Записи находятся в app/stock.tsv, в архив не входят.
+            Переноси всю папку при закрытой программе. Предел файла истории — 1 МиБ.
+            Пример служил для проверки. Первая запись рабочего журнала — твой приход.
+            Повторная сборка окна для JDK 17 с Kotlin и файлами stock.txt и stock.tsv рядом с JAR
+            kotlinc StockJournal.kt StockWindow.kt -include-runtime -d stock.jar
+            java -jar stock.jar
+        """.trimIndent()
+        files["receipt.json"] = JSONObject().put("id", key).put("version", 1)
+            .put("status", "passed").put("revision", revision(files))
+            .put("checked", "isolated-stock1+reopen").put("open", result.moves)
+            .put("control", result.controls).toString(2)
+        val app = sourceArchive(stage, files)
+        StockJournal(app, result.unit).initialize()
+        val loaded = StockJournal.open(app)
+        check(loaded.descriptor == files.getValue(StockJournal.PLAN) && loaded.read().rows.isEmpty())
+    }
+
+    fun save(verified: VerifiedProduct, selected: Path, worker: ChainProcess, original: Original? = null): Path {
         val parent = selected.toAbsolutePath().normalize()
         require(Files.isDirectory(parent) && parent.toRealPath() == parent && !Files.isSymbolicLink(parent))
-        require(verified.parent == original?.revision)
-        if (original != null) require(!parent.startsWith(original.folder))
         val ticket = checkNotNull(worker.ticket)
         worker.ensureActive()
-        val experiment = ticket.requireDelivery(verified, original)
         val key = ticket.id
-        val target = parent.resolve("Calculator-" + key.take(8))
-        val request = ActionRequest(ActionType.FILE_WRITE, "WindowsCalculator",
+        val stock = verified is VerifiedStock
+        val experiment = when (verified) {
+            is VerifiedStock -> {
+                require(original == null)
+                ticket.requireDelivery(verified)
+                null
+            }
+            is VerifiedCalculation -> {
+                require(verified.parent == original?.revision)
+                if (original != null) require(!parent.startsWith(original.folder))
+                ticket.requireDelivery(verified, original)
+            }
+        }
+        val name = if (stock) "StockJournal" else "Calculator"
+        val image = if (stock) "/stock.zip" else "/product.zip"
+        val target = parent.resolve("$name-" + key.take(8))
+        val request = ActionRequest(ActionType.FILE_WRITE, if (stock) "WindowsStock" else "WindowsCalculator",
             provenance = ActionProvenance.CODE, crossesDeviceBoundary = false, isReversible = true,
             taskSessionId = key)
         fun checkWrite() {
@@ -100,7 +137,7 @@ internal object Delivery {
         checkWrite()
         val stage = Files.createTempDirectory(parent, ".alexander-")
         try {
-            ZipInputStream(checkNotNull(javaClass.getResourceAsStream("/product.zip")).buffered()).use { zip ->
+            ZipInputStream(checkNotNull(javaClass.getResourceAsStream(image)).buffered()).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     worker.ensureActive()
@@ -110,11 +147,18 @@ internal object Delivery {
                     Files.newOutputStream(dest, CREATE_NEW).use { output -> zip.copyTo(output) }
                 }
             }
-            val descriptor = sourceArchive(stage, verified, key)
             if (System.getProperty("os.name").startsWith("Windows"))
-                require(Files.isRegularFile(stage.resolve("Calculator.exe")))
+                require(Files.isRegularFile(stage.resolve("$name.exe")))
             worker.ensureActive()
-            experiment.checkPrepared(descriptor, verified)
+            when (verified) {
+                is VerifiedStock -> prepareStock(stage, key, verified)
+                is VerifiedCalculation -> {
+                    val files = files(verified, key)
+                    val descriptor = sourceArchive(stage, files).resolve("calculation.txt")
+                    Files.writeString(descriptor, files.getValue("calculation.txt"), CREATE_NEW)
+                    checkNotNull(experiment).checkPrepared(descriptor, verified)
+                }
+            }
             worker.publish(target) {
                 checkWrite()
                 Files.move(stage, target)
