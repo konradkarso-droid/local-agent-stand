@@ -2,7 +2,10 @@ package com.uroboros.will.tasks
 
 /** Сверка R56–59 по настоящим классам окна. Разбираем все продолжения
  * диалога разом, включая явное подтверждение отвергнутой строки. */
-private class Replay56(val n: Int) {
+internal class Replay56(
+    val n: Int,
+    private val lastQuestion: ((List<Int>, List<Formula>) -> List<Int>)? = null
+) {
     private val all = Formula.all(n, expanded = true)
     private var right = 0
     private var wrong = 0
@@ -38,8 +41,10 @@ private class Replay56(val n: Int) {
         val rules = if (wide) live else simple
         val rivals = if (wide) emptyList() else live.filter { it.repeated }
         if (rules.size > 1 && used.size < 3) {
-            val x = if (wide) Formula.question(rules, n, expanded = true)
+            val current = if (wide) Formula.question(rules, n, expanded = true)
                 else Formula.clarify(rules, n, rivals)
+            val x = if (used.size == 2 && rivals.isNotEmpty() && lastQuestion != null)
+                lastQuestion.invoke(current, live) else current
             check(x !in used)
             questions += live.size
             for (part in live.groupBy { it.plan.run(x) }.values) {
