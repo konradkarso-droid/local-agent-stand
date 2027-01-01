@@ -48,7 +48,7 @@ private fun checkShapes93() {
 
 /** R93. Вычисляется только при остановке, после прохода реального диалога. */
 internal class Option91(val apply: (Int) -> Int, val line: (Int) -> IntRegions.Line,
-                        val signature: () -> Any?) {
+                        val trace: (Int) -> List<Int>, val signature: () -> Any?) {
     operator fun invoke(x: Int) = apply(x)
 }
 
@@ -156,12 +156,20 @@ internal class Answers91(args: Array<String>) {
                 }
                 System.err.println("proof $id $proof $witness")
                 count("proof.$proof")
-                if (proof == "unknown") {
+                val classification = if (proof == "unknown") {
                     val (kind, t, cost) = cover94(live)
                     check(open.none { it.input == t })
                     System.err.println("cover $id $kind $t $cost")
                     count("cover.$kind")
+                    kind
+                } else proof
+                // R95. Только открытые входы. Прогнозы не становятся фактами.
+                val traces = live.map { option ->
+                    open.flatMap { row ->
+                        option.trace(row.input).also { check(it.size == 4 && it.last() == row.expected) }
+                    }
                 }
+                System.err.println("inside $id $classification " + traces.joinToString(" ") { it.joinToString(",") })
                 count("stopped")
                 return
             }

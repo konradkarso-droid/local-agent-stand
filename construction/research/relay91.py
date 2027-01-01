@@ -58,6 +58,12 @@ def panel(template):
                             val steps = p.flatMap { IntChain.compose(it.a, it.b, it.bounded).steps }
                             Option91({ x -> run(p, x) }, { x ->
                                 IntRegions.Line(x).also { line -> steps.forEach(line::apply) }
+                            }, { x ->
+                                check(p.size == 3)
+                                val a = p[0].apply(x)
+                                val b = p[1].apply(a)
+                                val c = (p[2].a.toLong() * b + p[2].b).toInt()
+                                listOf(a, b, c, p[2].apply(b))
                             }) {
                                 // Первая отсечка гарантирует целый вход хвоста от 0 до 100.
                                 val i = p.indexOfFirst { it.bounded }
