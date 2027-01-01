@@ -1,5 +1,7 @@
 """Приёмка дополнена проверкой порядка ответов окна и сохранности местных правок."""
 import io
+import json
+import os
 from importlib.util import find_spec
 from pathlib import Path
 import shutil
@@ -34,6 +36,26 @@ class WatchSession(unittest.TestCase):
                         "tests.test_portable.WatchPortableTest.test_only_this_attempt_can_set_the_observed_outcome",
                         "tests.test_portable.WatchPortableTest.test_only_verified_observations_replace_forecast_history"],
                        cwd=source, check=True, timeout=15)
+
+    def test_forecast_targets_with_stand_patches(self):
+        source = self.current_sandbox()
+        subprocess.run([sys.executable, "-B", "-S", "-m", "unittest",
+                        "tests.test_portable.WatchPortableTest.test_forecast_follows_target_sets_in_mixed_streams",
+                        "tests.test_portable.WatchPortableTest.test_target_history_survives_renumbering_but_not_eviction"],
+                       cwd=source, check=True, timeout=15)
+
+    def test_shared_forecast_during_warmup(self):
+        source = self.current_sandbox()
+        probe = Path(__file__).resolve().with_name("watch_warmup.py")
+        report = json.loads(subprocess.check_output([sys.executable, "-B", "-S", probe], timeout=30,
+                                                    env={**os.environ, "PYTHONPATH": str(source)}))
+        self.assertEqual(report["mixed"], dict(sessions=672, match=546, abstain=126,
+                                               common_match=1, common_miss=5))
+        self.assertEqual(report["uniform"], dict(sessions=672, match=546, abstain=126,
+                                                 common_match=108, cautious_match=42))
+        self.assertEqual(report["exhaustive"], dict(sessions=49152, match=3776, miss=3776, abstain=41600,
+                                                    common_match=2496, common_miss=2496,
+                                                    cautious_match=320, cautious_miss=320))
 
     @unittest.skipUnless(sys.platform == "linux" and find_spec("wasmtime"), "нужны Linux и Wasmtime")
     def test_paired_watch_attempts_with_stand_patches(self):
@@ -169,7 +191,7 @@ class WatchSession(unittest.TestCase):
                 self.assertEqual(first.download(1), ("result.txt", data))
 
     def test_known_prior_installations_are_not_replaced(self):
-        for revision in (start.ATTEMPT_REVISION, start.ORDER_REVISION, start.MISSED_REVISION,
+        for revision in (start.CYCLE_REVISION, start.ATTEMPT_REVISION, start.ORDER_REVISION, start.MISSED_REVISION,
                          start.DISPLAY_REVISION, start.SESSION_REVISION, start.INBOUND_REVISION, start.LEGACY_REVISION):
             with (
                 self.subTest(revision=revision), tempfile.TemporaryDirectory() as work,
@@ -179,6 +201,8 @@ class WatchSession(unittest.TestCase):
                 git.side_effect = lambda _, cmd, *args, **kw: revision if cmd == "rev-parse" else ""
                 self.assertEqual(start.prepare(install=False), Path(work) / "prostranstvo")
                 self.assertIn("отдельной папке", err.getvalue())
+                if revision == start.CYCLE_REVISION:
+                    self.assertIn("другие файлы", err.getvalue())
                 if revision == start.ATTEMPT_REVISION:
                     self.assertIn("другие задачи", err.getvalue())
                 if revision == start.ORDER_REVISION:
