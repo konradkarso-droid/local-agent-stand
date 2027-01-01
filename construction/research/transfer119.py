@@ -5,10 +5,11 @@ from construction.research.bridge107 import panel
 from construction.research.panel82 import source
 
 NEW = (119, 120, 121)
+CHECK = tuple(range(122, 128))
 
 
 def generate(seed):
-    if seed not in NEW:
+    if seed not in NEW + CHECK:
         raise ValueError("Панель не заявлена")
     old, marker, end = source(117).partition("    val lo = Int.MIN_VALUE")
     start, _, tail = source(seed).partition(marker)
@@ -22,5 +23,5 @@ def generate(seed):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("seed", type=int, choices=NEW)
+    parser.add_argument("seed", type=int, choices=NEW + CHECK)
     print(generate(parser.parse_args().seed), end="")
