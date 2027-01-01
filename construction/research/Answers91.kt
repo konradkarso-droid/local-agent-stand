@@ -47,8 +47,31 @@ private fun checkShapes93() {
 }
 
 /** R93. Вычисляется только при остановке, после прохода реального диалога. */
-internal class Option91(val apply: (Int) -> Int, val signature: () -> Any?) {
+internal class Option91(val apply: (Int) -> Int, val line: (Int) -> IntRegions.Line,
+                        val signature: () -> Any?) {
     operator fun invoke(x: Int) = apply(x)
+}
+
+/** Дорогая послепроверка. Никаких вызовов из ExampleSearch. */
+private fun cover94(live: List<Option91>): Triple<String, Int?, Int> {
+    var x = Int.MIN_VALUE
+    repeat(4096) { index ->
+        val lines = live.map { it.line(x) }
+        val end = lines.minOf { it.range.last }
+        check(lines.all { x in it.range })
+        for (t in listOf(x, end)) {
+            val actual = live.map { it(t) }
+            for ((i, line) in lines.withIndex()) {
+                check(actual[i].toLong() == line.value + line.slope * (t.toLong() - x))
+            }
+            if (actual.distinct().size > 1) return Triple("different", t, index + 1)
+        }
+        // В одной точке наклон несущественен.
+        check(end == x || lines.all { it.slope == lines.first().slope })
+        if (end == Int.MAX_VALUE) return Triple("equal", null, index + 1)
+        x = end + 1
+    }
+    return Triple("unknown", null, 4096)
 }
 
 /** Отвечает независимый перебор R79. При одинаковом ответе оставляем все пути. */
@@ -133,6 +156,12 @@ internal class Answers91(args: Array<String>) {
                 }
                 System.err.println("proof $id $proof $witness")
                 count("proof.$proof")
+                if (proof == "unknown") {
+                    val (kind, t, cost) = cover94(live)
+                    check(open.none { it.input == t })
+                    System.err.println("cover $id $kind $t $cost")
+                    count("cover.$kind")
+                }
                 count("stopped")
                 return
             }

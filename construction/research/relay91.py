@@ -55,7 +55,10 @@ def panel(template):
     val audit = Answers91(args)"""
     call = """                    if (audit.wants(id)) {
                         audit.walk(id, spec, first, fragments, result, options.map { p ->
-                            Option91({ x -> run(p, x) }) {
+                            val steps = p.flatMap { IntChain.compose(it.a, it.b, it.bounded).steps }
+                            Option91({ x -> run(p, x) }, { x ->
+                                IntRegions.Line(x).also { line -> steps.forEach(line::apply) }
+                            }) {
                                 // Первая отсечка гарантирует целый вход хвоста от 0 до 100.
                                 val i = p.indexOfFirst { it.bounded }
                                 if (i < 0) null else {
