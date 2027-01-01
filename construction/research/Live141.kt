@@ -31,7 +31,7 @@ fun main(args: Array<String>) = runBlocking {
         check(proc.exitValue() == 0 && jar.isFile)
         CompileResult.Success("")
     }, { _, _ -> requests++; "" }) // Регистрируем обращение, ответ модели не моделируем.
-    suspend fun attempt(extra: String, expected: String) {
+    suspend fun attempt(extra: String, expected: String, reject: Boolean = false) {
         val task = "Исправь замену букв после перевода в нижний регистр.\n" +
             "Примеры: «а» → «е», «-а» → «-е»$extra\nКонтроль: «ББ!» → «$expected»"
         val input = ForgeAdmission.read(id, code, task, assets::getValue)
@@ -44,6 +44,9 @@ fun main(args: Array<String>) = runBlocking {
             "probe=${report.repairProbe} compiled=${report.attempts} export=$accepted")
         if (extra.isEmpty()) {
             check(report.repairProbe == null && !accepted && requests > before)
+        } else if (reject) {
+            check(report.stop == ForgeRun.Stop.SAMPLES && !accepted && requests == before)
+            check(report.exampleMatches == 3 && report.controlMatches == 0)
         } else {
             check(report.stop == null && accepted && requests == before && report.controlMatches == 1)
         }
@@ -55,7 +58,9 @@ fun main(args: Array<String>) = runBlocking {
         for (split in listOf(false, true)) {
             val answer = q.map { if (it == 'а' || split && it == 'б') 'е' else it }.joinToString("")
             // Новый заказ с открытым примером, без изменения старой квитанции.
-            attempt(", «$q» → «$answer»", if (split) "ее!" else "бб!")
+            val example = ", «$q» → «$answer»"
+            attempt(example, if (split) "ее!" else "бб!")
+            attempt(example, if (split) "бб!" else "ее!", reject = true)
         }
         println("compiled=$compiled")
     } finally {
