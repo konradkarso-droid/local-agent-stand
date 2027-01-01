@@ -5,13 +5,14 @@ from pathlib import Path
 
 from construction.research.bridge107 import SEEDS
 from construction.research.double116 import experiment
+from construction.research.paired117 import prepare, replay
 from construction.research.monitor100 import missing
 from construction.research.guard113 import limited, origins, removed, reverse_check, thin_books
 from construction.research.observe108 import BATCH, observe
 from construction.research.rebuild109 import cases, neighbours, rebuild, verify
 from construction.research.recovery97 import columns, questions, varying
 
-COUNTS = (98, 54, 111, 126, 163, 131, 94, 118, 90, 141, 133)
+COUNTS = (98, 54, 111, 126, 163, 131, 94, 118, 90, 141, 133, 82)
 
 
 def reserve(rows, forecasts):
@@ -57,6 +58,9 @@ def examine(case, measured, stats):
     # По одному биту до потери, место потери ещё неизвестно.
     codes = tuple(saved.read(row) for row in rows) if saved else ()
     all_ids = tuple(range(len(rows)))
+    bit, replacements, protected = prepare(rows, forecast)
+    before_loss = tuple(int(bit.read(row)) for row in rows) if bit else ()
+    stats["paired"].update(stored=int(bit is not None), gain=protected)
     books = tuple(thin_books(case))
     for i, profile in enumerate(measured):
         for k, actual in enumerate(profile):
@@ -88,10 +92,12 @@ def examine(case, measured, stats):
             for k, actual in enumerate(measured[i]):
                 reverse_check(rows, forecast, ids, pos, k, actual, truth, stats["reverse"])
             experiment(rows, forecast, ids, pos, measured[i], truth, stats)
+            replay(rows, forecast, ids, pos, bit, before_loss, replacements.get((pos, ids)),
+                   i, measured[i], truth, stats["paired"])
             removed(books, paths[i], pos, masked, measured[i].__getitem__, truth, stats["thin"])
-            for name, bit in (("short", None), ("combined", saved)):
+            for name, prior in (("short", None), ("combined", saved)):
                 (state, value), cost = limited(rows, forecast, ids, pos, measured[i].__getitem__,
-                                                bit, codes[i] if bit else None)
+                                                prior, codes[i] if prior else None)
                 if state == "conflict" or (value is not None and value != truth) or cost > 2:
                     raise ValueError("Нарушена точность или цена")
                 stats[name][state] += 1
@@ -144,6 +150,8 @@ def execute(path, expected):
     if (report["reserve"]["before"] != report["all"]["open"] or
             report["reserve"]["expected"] != report["reserved"]["one"] - report["all"]["one"]):
         raise ValueError("Цена резерва не воспроизвелась")
+    if report["paired"]["one"] != report["double.guard"]["one"] + report["paired"]["gain"]:
+        raise ValueError("Разошлись прогноз и проверка защиты")
     return report
 
 
@@ -155,8 +163,10 @@ def main():
     for seed, count in zip(SEEDS, COUNTS, strict=True):
         report = execute(folder / f"{seed}.log", count)
         print(seed, dict(report["scope"]), dict(report["execution"]), flush=True)
+        group = next(key for last, key in ((105, "old"), (111, "new"), (115, "last"),
+                                           (116, "fresh"), (117, "transfer")) if seed <= last)
         for name, result in report.items():
-            group = "old" if seed <= 105 else "new" if seed <= 111 else "last" if seed < 116 else "fresh"
+            totals["all"][name].update(result)
             totals[group][name].update(result)
             if seed < 116:
                 totals["ten"][name].update(result)

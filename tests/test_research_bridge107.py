@@ -65,5 +65,20 @@ class TwoDirections(unittest.TestCase):
             with self.assertRaises(ValueError):
                 unpack(blob, 1)
         with self.assertRaises(ValueError):
-            panel(117)
+            panel(118)
         self.assertIn("StagePlan.fromFragments", panel(101))
+
+    def test_internal_bit_can_supply_second_difference_but_can_also_be_wrong(self):
+        from construction.research.paired117 import replay, safe
+
+        external = ((0, 100), (1, 100))
+        ids = (0, 1)
+        self.assertEqual(set(), safe(ids, ROWS, 2, external))
+        self.assertEqual({0, 1}, safe(ids, ROWS, 2, ((0, 0), (1, 1))))
+        bit, _, _ = reserve(ROWS, TIED)
+        counts = Counter()
+        for i in ids:
+            replay(ROWS, external, ids, 2, bit, (0, 1), 0, i, external[i], ROWS[i][2], counts)
+        self.assertEqual(2, counts["one"])
+        self.assertEqual(2, counts["bit_errors"])
+        self.assertEqual(4, counts["changed.conflict"])
