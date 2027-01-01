@@ -5,11 +5,12 @@ from pathlib import Path
 
 from construction.research.bridge107 import SEEDS
 from construction.research.monitor100 import missing
+from construction.research.guard113 import limited, origins, removed, reverse_check, thin_books
 from construction.research.observe108 import BATCH, observe
 from construction.research.rebuild109 import cases, neighbours, rebuild, verify
 from construction.research.recovery97 import columns, questions, varying
 
-COUNTS = (98, 54, 111, 126, 163, 131, 94)
+COUNTS = (98, 54, 111, 126, 163, 131, 94, 118, 90, 141)
 
 
 def reserve(rows, forecasts):
@@ -55,6 +56,10 @@ def examine(case, measured, stats):
     # По одному биту до потери, место потери ещё неизвестно.
     codes = tuple(saved.read(row) for row in rows) if saved else ()
     all_ids = tuple(range(len(rows)))
+    books = tuple(thin_books(case))
+    for i, profile in enumerate(measured):
+        for k, actual in enumerate(profile):
+            origins((case.pool, case.key, i, case.tests[k]), actual, stats["source"])
     for pos in targets:
         complete = Counter()
         for i, (guess, truth, _) in enumerate(missing(rows, pos)):
@@ -80,13 +85,19 @@ def examine(case, measured, stats):
             # Во встречном опыте внешний ответ подменяется одним из других
             # возможных на том же входе. Никаких остальных ответов не даём.
             for k, actual in enumerate(measured[i]):
-                alternatives = {p[k] for p in forecast} - {actual}
-                supported = {forecast[j][k] for j in ids}
-                if actual not in supported:
-                    raise ValueError("Отказ на исправном результате")
-                stats["reverse"].update(clean=1, tried=len(alternatives),
-                                        missed=len(alternatives & supported),
-                                        detected=len(alternatives - supported))
+                reverse_check(rows, forecast, ids, pos, k, actual, truth, stats["reverse"])
+            removed(books, paths[i], pos, masked, measured[i].__getitem__, truth, stats["thin"])
+            for name, bit in (("short", None), ("combined", saved)):
+                (state, value), cost = limited(rows, forecast, ids, pos, measured[i].__getitem__,
+                                                bit, codes[i] if bit else None)
+                if state == "conflict" or (value is not None and value != truth) or cost > 2:
+                    raise ValueError("Нарушена точность или цена")
+                stats[name][state] += 1
+                stats[name]["reads"] += cost
+                stats[name][f"cost{cost}"] += 1
+                complete[name] += state == "one"
+                if guess is not None and short and guess != truth:
+                    stats[name]["lost." + state] += 1
             for mode in ("none", "first", "select", "all", "external", "reserved"):
                 candidates = all_ids if mode == "external" else ids
                 strategy = "all" if mode in ("external", "reserved") else mode
@@ -143,7 +154,7 @@ def main():
         report = execute(folder / f"{seed}.log", count)
         print(seed, dict(report["scope"]), dict(report["execution"]), flush=True)
         for name, result in report.items():
-            totals["old" if seed <= 105 else "new"][name].update(result)
+            totals["old" if seed <= 105 else "new" if seed <= 111 else "last"][name].update(result)
     if totals["old"]["old"]["wrong"] != 155 or totals["old"]["old"]["right"] != 654:
         raise ValueError("Не воспроизведены результаты R103")
     for group, stats in totals.items():

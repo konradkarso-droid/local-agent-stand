@@ -4,7 +4,7 @@ import argparse
 from construction.research.panel82 import source
 from construction.research.transfer96 import transfer
 
-SEEDS = (101, 102, 103, 104, 105, 110, 111)
+SEEDS = (101, 102, 103, 104, 105, 110, 111, 113, 114, 115)
 
 
 def panel(seed):
