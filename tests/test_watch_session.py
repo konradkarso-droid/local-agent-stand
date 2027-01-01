@@ -1,5 +1,7 @@
 """Приёмка дополнена проверкой порядка ответов окна и сохранности местных правок."""
 import io
+import json
+import os
 from importlib.util import find_spec
 from pathlib import Path
 import shutil
@@ -41,6 +43,19 @@ class WatchSession(unittest.TestCase):
                         "tests.test_portable.WatchPortableTest.test_forecast_follows_target_sets_in_mixed_streams",
                         "tests.test_portable.WatchPortableTest.test_target_history_survives_renumbering_but_not_eviction"],
                        cwd=source, check=True, timeout=15)
+
+    def test_shared_forecast_during_warmup(self):
+        source = self.current_sandbox()
+        probe = Path(__file__).resolve().with_name("watch_warmup.py")
+        report = json.loads(subprocess.check_output([sys.executable, "-B", "-S", probe], timeout=30,
+                                                    env={**os.environ, "PYTHONPATH": str(source)}))
+        self.assertEqual(report["mixed"], dict(sessions=672, match=546, abstain=126,
+                                               common_match=1, common_miss=5))
+        self.assertEqual(report["uniform"], dict(sessions=672, match=546, abstain=126,
+                                                 common_match=108, cautious_match=42))
+        self.assertEqual(report["exhaustive"], dict(sessions=49152, match=3776, miss=3776, abstain=41600,
+                                                    common_match=2496, common_miss=2496,
+                                                    cautious_match=320, cautious_miss=320))
 
     @unittest.skipUnless(sys.platform == "linux" and find_spec("wasmtime"), "нужны Linux и Wasmtime")
     def test_paired_watch_attempts_with_stand_patches(self):
