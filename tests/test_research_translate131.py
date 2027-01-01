@@ -2,8 +2,10 @@ from collections import Counter
 from dataclasses import replace
 import unittest
 
+from construction.research.catalog119 import forecasts
 from construction.research.joint125 import Symbol, encode, recover
 from construction.research.moved130 import Book
+from construction.research.orders135 import exercise
 from construction.research.port135 import binding, port, question, read_history, registration
 from construction.research.rebuild109 import Case, rebuild
 from construction.research.record120 import Helper, Mark
@@ -21,7 +23,7 @@ def example(revision, moved=False):
     questions = (Symbol("plan", (0,), tuple((t[0],) for t in labels)),
                  Symbol("trace", (0,), tuple((r[0],) for r in rows)))
     plan = {(0, (0, 1, 2)): questions}
-    case = Case("task", pool, xs, outputs, (3, 5), rows, ())
+    case = Case("task", pool, xs, outputs, (3, 5), rows, forecasts(paths, (3, 5)))
 
     def column(q):
         return tuple(encode(q, t, r) for t, r in zip(labels, rows, strict=True))
@@ -87,6 +89,12 @@ class Translate(unittest.TestCase):
             port(self.a, replace(self.b, plan={}), self.expected)
         with self.assertRaises(ValueError):
             port(self.a, replace(self.b, column=lambda q: (0, 0, 0)), self.expected)
+
+    def test_all_orders_without_selecting_any_new_questions(self):
+        saved = {q: self.a.column(q) for q in next(iter(self.a.plan.values()))}
+        stats = Counter()
+        exercise(self.a, saved, stats)
+        self.assertEqual(stats, {"orders": 12, "restored": 36})
 
     def test_transfer_one_question_at_a_time(self):
         stages = ({0: 1, 1: 0},)
