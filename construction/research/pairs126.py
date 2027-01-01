@@ -5,9 +5,11 @@ from itertools import product
 from pathlib import Path
 
 from construction.research.catalog119 import groups, report
-from construction.research.joint125 import Symbol, cost, encode, extend, inner, protected, symbols
+from construction.research.joint125 import (Symbol, conflicts, cost, encode, extend, inner,
+                                               options, protected, symbols)
 from construction.research.loss124 import catalog
 from construction.research.observe108 import observe
+from construction.research.origin128 import audit
 from construction.research.rebuild109 import evaluate
 from construction.research.record120 import Mark, assign, external, legacy, prefer_external, records
 from construction.research.recovery97 import columns, varying
@@ -47,17 +49,22 @@ def policies(case, paths, packed, info, saved, labels):
     plans["prior"] = extend(rows, base, column, base, old)
     prev = plans["prior"]
     for mode, width, limit in (("single", 1, 4), ("joint", 2, 4)):
-        options = product(symbols("plan", labels, range(3), width, limit),
+        pairs = product(symbols("plan", labels, range(3), width, limit),
                           symbols("trace", case.rows, varying(case.rows), width, limit))
-        prev = extend(rows, base, column, prev, options)
+        prev = extend(rows, base, column, prev, pairs)
         plans[mode] = prev
+    edges = conflicts(rows, base, column)
+    compact = product(options("plan", labels, range(3), edges),
+                      options("trace", case.rows, varying(case.rows), edges))
+    prev = extend(rows, base, column, prev, compact)
+    plans["compact"] = prev
     # Дорогой контроль доступности. Номер целого класса в каталоге
     # можно хранить лишь при неизменном наборе кандидатов и порядке.
     def full(name, table, positions):
         alphabet = tuple(dict.fromkeys(tuple(r[p] for p in positions) for r in table))
         return Symbol(name, positions, alphabet)
     entire = (full("plan", labels, (0, 1, 2)), full("trace", case.rows, varying(case.rows)))
-    plans["full"] = extend(rows, base, column, prev, (entire,))
+    plans["dense"] = extend(rows, base, column, plans["joint"], (entire,))
     return plans, column
 
 
@@ -110,6 +117,7 @@ def requests(designs):
 def replay(design, measured, counters):
     seed, case, paths, masks, rows, labels, plans, column, both, tied = design
     keep = set()
+    before_compact = set()
     for name, plan in plans.items():
         stats = counters[name]
         # Снимаем только назначенные показания до выбора пропуска.
@@ -140,11 +148,17 @@ def replay(design, measured, counters):
                 stats["external"] += sum(type(q) is int for q in pair)
                 if trial(rows, ids, k, table, i, readings, stats):
                     got.add((k, i))
+                if name == "compact":
+                    audit((seed, case.key, k, i), rows, ids, k, table, i, counters["origin"])
+        if name == "joint":
+            before_compact = got
+        if name == "dense":
+            keep = before_compact
         if not keep <= got or got != protected(rows, plan, column):
             raise ValueError("Не воспроизведено покрытие")
         stats.update(both=len(both & got), identical=len(tied & got))
         keep = got
-    counters["summary"].update(hard=sum(len(ids) for k, ids in plans["held"]), full=len(keep))
+    counters["summary"].update(hard=sum(len(ids) for k, ids in plans["held"]), dense=len(keep))
 
 
 def main(folder, sample, probes):
@@ -158,10 +172,12 @@ def main(folder, sample, probes):
     for design in designs:
         replay(design, measured, summary[design[0]])
     total = defaultdict(Counter)
+    names = tuple(designs[0][6]) if designs else ()
+    print("seed hard", *names)
     for seed, panel in summary.items():
         for name, counts in panel.items():
             total[name].update(counts)
-        print(seed, panel["summary"]["hard"], *(panel[k]["one"] for k in designs[0][6]))
+        print(seed, panel["summary"]["hard"], *(panel[k]["one"] for k in names))
     for name, counts in total.items():
         print(name, dict(sorted(counts.items())))
 

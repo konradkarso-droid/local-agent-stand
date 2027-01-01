@@ -11,13 +11,15 @@ class Symbol:
     source: str
     positions: tuple
     alphabet: tuple
+    codes: tuple = ()
 
     def read(self, row):
-        return self.alphabet.index(tuple(row[p] for p in self.positions))
+        index = self.alphabet.index(tuple(row[p] for p in self.positions))
+        return self.codes[index] if self.codes else index
 
     @property
     def bits(self):
-        return (len(self.alphabet) - 1).bit_length()
+        return (max(self.codes) if self.codes else len(self.alphabet) - 1).bit_length()
 
 
 def symbols(source, rows, columns, width, limit):
@@ -85,3 +87,40 @@ def extend(rows, base, column, previous, candidates):
         if n > score or n == score and cost(plan) < cost(best):
             best, score = plan, n
     return best
+
+
+def conflicts(rows, base, column):
+    # В полностью решённых снаружи группах ни одна метка не участвует.
+    done = protected(rows, base, column)
+    return {(i, j) for k, ids in base if any((k, i) not in done for i in ids)
+            for i, j in combinations(ids, 2) if rows[i][k] != rows[j][k]}
+
+
+def compact(symbol, values, edges, limit=4):
+    """Переиспользуем один номер у вариантов, которые после потери
+    не могут быть соперниками. Жадный проход, без обещания минимума."""
+    indices = tuple(map(symbol.read, values))
+    adjacent = [set() for _ in symbol.alphabet]
+    for i, j in edges:
+        a, b = indices[i], indices[j]
+        if a == b:
+            return None
+        adjacent[a].add(b)
+        adjacent[b].add(a)
+    codes = []
+    for neighbours in adjacent:
+        taken = {codes[j] for j in neighbours if j < len(codes)}
+        pick = next((i for i in range(limit) if i not in taken), None)
+        if pick is None:
+            return None
+        codes.append(pick)
+    return Symbol(symbol.source, symbol.positions, symbol.alphabet, tuple(codes))
+
+
+def options(source, values, positions, edges):
+    if not edges:
+        return
+    for q in symbols(source, values, positions, 2, len(values)):
+        result = compact(q, values, edges)
+        if result is not None:
+            yield result

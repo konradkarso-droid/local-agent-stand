@@ -12,6 +12,7 @@ from construction.research.transfer119 import generate
 FRESH = (128, 129, 130)
 MORE = tuple(range(131, 137))
 FRESH_COUNTS = (109, 156, 139)
+MORE_COUNTS = (97, 192, 127, 141, 94, 130)
 
 
 def panel(seed):
@@ -32,8 +33,9 @@ def samples(folder, sample):
         for name in ("old", "new", "check"):
             for seed, case, paths, _ in tasks(folder, name):
                 yield seed, case, paths
-    elif sample == "fresh":
-        for seed, count in zip(FRESH, FRESH_COUNTS, strict=True):
+    elif sample in ("fresh", "more"):
+        panels = (FRESH, FRESH_COUNTS) if sample == "fresh" else (MORE, MORE_COUNTS)
+        for seed, count in zip(*panels, strict=True):
             for case in cases(Path(folder) / f"{seed}.log", count):
                 paths, rows = rebuild(case.pool, case.inputs, case.outputs)
                 if rows != case.rows or forecasts(paths, case.tests) != case.forecast:
