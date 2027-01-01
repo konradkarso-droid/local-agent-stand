@@ -1,12 +1,12 @@
 """Каталог до выбора исполняемого варианта и места потери."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations
 from pathlib import Path
 
 from construction.research.rebuild109 import cases, evaluate, ints, neighbours, rebuild
 from construction.research.recovery97 import varying
 from construction.research.score110 import SEEDS, COUNTS
-from construction.research.transfer119 import NEW
+from construction.research.transfer119 import CHECK, NEW
 
 
 def groups(rows):
@@ -17,12 +17,22 @@ def groups(rows):
 
 
 def tasks(folder, sample):
-    panels = {"old": (SEEDS, COUNTS), "new": (NEW, (117, 102, 146))}
+    check = CHECK, (111, 119, 90, 94, 164, 96)
+    panels = {"old": (SEEDS, COUNTS), "new": (NEW, (117, 102, 146)),
+              "check": check, "reverse": check}
     for n, count in zip(*panels[sample], strict=True):
         for case in cases(Path(folder) / f"{n}.log", count):
             paths, rows = rebuild(case.pool, case.inputs, case.outputs)
             if rows != case.rows or case.forecast != forecasts(paths, case.tests):
                 raise ValueError("Исходный перебор не воспроизведён")
+            if sample == "reverse":
+                case = replace(case, pool=case.pool[::-1], inputs=case.inputs[::-1],
+                               outputs=case.outputs[::-1], tests=case.tests[::-1])
+                original = paths
+                paths, rows = rebuild(case.pool, case.inputs, case.outputs)
+                if paths != original[::-1]:
+                    raise ValueError("Разные маршруты")
+                case = replace(case, rows=rows, forecast=forecasts(paths, case.tests))
             yield n, case, paths, tuple(groups(rows))
 
 

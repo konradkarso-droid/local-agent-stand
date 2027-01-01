@@ -117,3 +117,12 @@ def assign(case, reports, base, previous, mode):
         if keep < covered and (len(covered) > best or len(covered) == best and cost < price):
             best, price, result = len(covered), cost, plan
     return result
+
+
+def prefer_external(case, paths, labels, recorded, outside):
+    # Равных итоговых чисел недостаточно. Целый план можно выбросить,
+    # только если ни одна ранее защищённая пара (позиция, путь) не потеряна.
+    keep = coverage(case, labels, recorded)
+    available = frozenset((pos, i) for (pos, ids), pair in outside.items()
+                          for i in safe(ids, case.rows, pos, forecasts(paths, pair)))
+    return outside if keep <= available else recorded

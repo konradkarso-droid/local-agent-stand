@@ -7,7 +7,7 @@ from construction.research.double116 import confirm
 from construction.research.guard113 import origins
 from construction.research.observe108 import BATCH, observe
 from construction.research.rebuild109 import neighbours
-from construction.research.record120 import Helper, Mark, assign, external, legacy, predict, records
+from construction.research.record120 import Helper, Mark, assign, external, legacy, predict, prefer_external, records
 from construction.research.recovery97 import varying
 
 
@@ -30,6 +30,8 @@ def design(folder, sample, stream, summary):
         stats.update(hard=sum(len(ids) for _, ids in groups), groups=len(groups), affected=1)
         equal = set()
         for (pos, ids), r in reports.items():
+            stats.update(region_queries=len(r.regions), region_forecasts=len(r.regions) * len(ids),
+                         extra_values=len(set(r.regions) - set(case.tests)) * len(paths))
             for i, j, verdict, cost in r.pairs:
                 stats.update(pairs=1, segments=cost)
                 if verdict == "equal":
@@ -43,6 +45,7 @@ def design(folder, sample, stream, summary):
         for style in ("fixed", "binary", "rank"):
             plans["save." + style] = assign(case, reports, base, plans["r117"], style)
         labels = next(iter(reports.values())).labels
+        plans["lean"] = prefer_external(case, paths, labels, plans["save.rank"], plans["regions"])
         yield seed, case, paths, labels, plans, equal
     if next(stream, None) is not None:
         raise ValueError("Лишний прогноз")
@@ -147,15 +150,20 @@ def main(folder, sample, probes):
             protected[name] = got
             if name.startswith("save.") and not protected["r117"] <= got:
                 raise ValueError("Потерян прежний результат")
-            if name.startswith("save.") and len(records(plan)) == 2:
-                origins((seed, case.key), 1, counters["origin"])
+            if name == "lean":
+                if not protected["save.rank"] <= got:
+                    raise ValueError("Экономия потеряла защищённое значение")
+                if records(plan):
+                    for pos, i in sorted(got):
+                        origins((seed, case.key, i, pos), case.rows[i][pos], counters["origin"])
         if not protected["held"] <= protected["r117"]:
             raise ValueError("Не воспроизведено R117")
     total = defaultdict(Counter)
+    print("seed hard", *(k for k in designs[0][4]))
     for seed, panel in summary.items():
         for name, counts in panel.items():
             total[name].update(counts)
-        print(seed, panel["scope"]["hard"], *(panel[k]["one"] for k in total if k not in ("origin", "scope")))
+        print(seed, panel["scope"]["hard"], *(panel[k]["one"] for k in designs[0][4]))
     for name, counts in total.items():
         print(name, dict(sorted(counts.items())))
 
