@@ -147,6 +147,17 @@ def project_rows():
     return tuple(zip(*columns))
 
 
+def generated(rng, base, size, moving):
+    if not moving:
+        return tuple(base != (rng.randrange(8) == 0) for _ in range(size))
+    state, row = base, []
+    for _ in range(size):
+        if rng.randrange(16) == 0:
+            state = not state
+        row.append(state != (rng.randrange(32) == 0))
+    return tuple(row)
+
+
 def transfer():
     from experiments.watch_pauses import held_out
 
@@ -156,17 +167,42 @@ def transfer():
         cases["prior_" + label].append(row)
     switch, shuffle, noise = (Random(i) for i in (89001, 89002, 89003))
     for i in range(64):
-        base = state = bool(i % 2)
-        row = []
-        for _ in range(192):
-            if switch.randrange(16) == 0:
-                state = not state
-            row.append(state != (switch.randrange(32) == 0))
-        cases["persistent"].append(tuple(row))
-        shuffle.shuffle(row)
-        cases["shuffled"].append(tuple(row))
-        cases["isolated"].append(tuple(base != (noise.randrange(8) == 0) for _ in range(192)))
+        base = bool(i % 2)
+        row = generated(switch, base, 192, True)
+        cases["persistent"].append(row)
+        shuffled = list(row)
+        shuffle.shuffle(shuffled)
+        cases["shuffled"].append(tuple(shuffled))
+        cases["isolated"].append(generated(noise, base, 192, False))
     return {name: measure(rows) for name, rows in cases.items()}
+
+
+def recurrence():
+    """Два точных окна. Запоминаем только последнее продолжение каждого в первой части."""
+    patterns = {(bit,) * 10 + (not bit,) * 2 for bit in BITS}
+    kinds = ("persistent", "isolated")
+    rng = [Random(i) for i in range(89101, 89105)]
+    groups = defaultdict(lambda: defaultdict(Counter))
+    for i in range(128):
+        base = bool(i % 2)
+        prior = {}
+        for kind, source in zip(kinds, rng[:2]):
+            row = generated(source, base, 512, kind == "persistent")
+            prior[kind] = {}
+            for j in range(12, len(row)):
+                window = row[j - 12:j]
+                if window in patterns:
+                    prior[kind][window] = fw.compare(fw.predict(window), row[j])
+        for kind, source in zip(kinds, rng[2:]):
+            row = generated(source, base, 512, kind == "persistent")
+            for j in range(12, len(row)):
+                window = row[j - 12:j]
+                if window in patterns:
+                    for past in kinds:
+                        previous = prior[past].get(window, "UNKNOWN")
+                        verdict = fw.compare(fw.predict(window), row[j])
+                        groups[past + "/" + kind][previous][verdict] += 1
+    return groups
 
 
 def saved_rows():
@@ -183,4 +219,4 @@ if __name__ == "__main__":
     if args.check_git and project_rows() != saved_rows():
         raise AssertionError("ряды разошлись с историей проекта")
     print(json.dumps(dict(warm=two_targets(), windows=windows(), transfer=transfer(),
-                          project=measure(saved_rows())), indent=2))
+                          project=measure(saved_rows()), recurrence=recurrence()), indent=2))
