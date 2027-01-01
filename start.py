@@ -14,8 +14,9 @@ ROOT = Path(__file__).resolve().parent
 STATE = ROOT / ".stand"
 CHECKOUT = STATE / "Sandbox"
 UPSTREAM = "https://github.com/konradkarso-droid/Sandbox.git"
-# Изменено для предупреждений Часового. Не перезаписываем прежние установки и журналы.
-REVISION = "2921f477128af9d0484a35f0fd3c26962b43012e"
+# Изменено для пропусков сверки Часового. Не перезаписываем прежние установки и журналы.
+REVISION = "d4d91bf82a56a05f565c84771d8af1bab1f556b9"
+DISPLAY_REVISION = "2921f477128af9d0484a35f0fd3c26962b43012e"
 SESSION_REVISION = "04bda1430df6f60230a78584a9f5a5ac0639bdf8"
 INBOUND_REVISION = "c9b6e1001f5e7f5255969930fe6d5caa37516eba"
 LEGACY_REVISION = "eff731c6aa18f601dc97bdb373b2f96d2999c8e0"
@@ -56,6 +57,9 @@ def prepare(*, install=True):
     elif head == SESSION_REVISION:
         print("Согласие на выдачу привязано к сеансу. На экране ещё нет результата сверки каждой заявки. "
               "Для нового экрана подготовьте стенд в отдельной папке.", file=sys.stderr)
+    elif head == DISPLAY_REVISION:
+        print("При пропуске наблюдения Часовой может показывать результат предыдущей сверки. "
+              "Для обновления подготовьте стенд в отдельной папке.", file=sys.stderr)
     elif head != REVISION:
         raise RuntimeError("Рабочая копия Sandbox изменилась. Сохраните данные перед переустановкой.")
     if (git(CHECKOUT, "diff", "--name-only", capture=True).strip()

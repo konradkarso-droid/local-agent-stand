@@ -1,9 +1,10 @@
-"""Приёмка получателя дополнена проверкой экрана установленной стендом Песочницы."""
+"""Приёмка дополнена проверкой пропуска сверки и сохранности местных правок."""
 import io
 from importlib.util import find_spec
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -12,14 +13,52 @@ import start
 
 
 class WatchSession(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("node"), "для проверки экрана нужен Node.js")
-    def test_watch_display_with_stand_patches(self):
+    def current_sandbox(self):
         if not start.CHECKOUT.exists():
             self.skipTest("нужна подготовленная Песочница")
         source = start.prepare(install=False)
         if start.git(start.CHECKOUT, "rev-parse", "HEAD", capture=True).strip() != start.REVISION:
             self.skipTest("установлена прежняя Песочница")
+        return source
+
+    @unittest.skipUnless(shutil.which("node"), "для проверки экрана нужен Node.js")
+    def test_watch_display_with_stand_patches(self):
+        source = self.current_sandbox()
         subprocess.run(["node", source / "tests" / "watch_display.js"], check=True, timeout=15)
+
+    def test_missed_release_with_stand_patches(self):
+        source = self.current_sandbox()
+        # Установленная проверка не требует Wasmtime, сети и модели.
+        subprocess.run([sys.executable, "-B", "-S", "-m", "unittest",
+                        "tests.test_portable.WatchPortableTest.test_missed_release_is_local_to_one_verified_request"],
+                       cwd=source, check=True, timeout=15)
+
+    def test_prepare_preserves_patches_and_local_edits(self):
+        self.current_sandbox()
+        # Временная установка из локального Git. Рабочую папку пользователя не меняем.
+        with tempfile.TemporaryDirectory() as work:
+            checkout = Path(work) / "Sandbox"
+            self.enterContext(patch.multiple(start, UPSTREAM=str(start.CHECKOUT),
+                                             STATE=Path(work), CHECKOUT=checkout))
+            source = start.prepare()
+            self.assertEqual(start.git(checkout, "rev-parse", "HEAD", capture=True).strip(), start.REVISION)
+            for change in (start.PATCH, start.CHAT_PATCH):
+                start.git(checkout, "apply", "--reverse", "--check", "--index", str(change), capture=True)
+            report = source / "runs" / "fixture" / "itog.json"
+            report.parent.mkdir(parents=True)
+            report.write_bytes(b"{}")
+            self.assertEqual(start.prepare(), source)
+            self.assertEqual(start.prepare(install=False), source)
+            edited = source / "app" / "forge_watch.py"
+            data = edited.read_bytes() + b"\n# local edit\n"
+            edited.write_bytes(data)
+            for staged in (False, True):
+                if staged:
+                    start.git(checkout, "add", str(edited))
+                with self.subTest(staged=staged), self.assertRaises(RuntimeError):
+                    start.prepare()
+                self.assertEqual(edited.read_bytes(), data)
+            self.assertEqual(report.read_bytes(), b"{}")
 
     @unittest.skipUnless(find_spec("wasmtime"), "нужна среда Песочницы с Wasmtime")
     def test_receipt_is_bound_to_the_approving_session(self):
@@ -50,7 +89,7 @@ class WatchSession(unittest.TestCase):
                 self.assertEqual(first.download(1), ("result.txt", data))
 
     def test_known_prior_installations_are_not_replaced(self):
-        for revision in (start.SESSION_REVISION, start.INBOUND_REVISION, start.LEGACY_REVISION):
+        for revision in (start.DISPLAY_REVISION, start.SESSION_REVISION, start.INBOUND_REVISION, start.LEGACY_REVISION):
             with (
                 self.subTest(revision=revision), tempfile.TemporaryDirectory() as work,
                 patch.object(start, "CHECKOUT", Path(work)), patch("sys.stderr", io.StringIO()) as err,
@@ -59,6 +98,8 @@ class WatchSession(unittest.TestCase):
                 git.side_effect = lambda _, cmd, *args, **kw: revision if cmd == "rev-parse" else ""
                 self.assertEqual(start.prepare(install=False), Path(work) / "prostranstvo")
                 self.assertIn("отдельной папке", err.getvalue())
+                if revision == start.DISPLAY_REVISION:
+                    self.assertIn("предыдущей сверки", err.getvalue())
                 self.assertFalse(any("fetch" in call.args or "checkout" in call.args for call in git.call_args_list))
 
     def test_unknown_revision_is_still_refused(self):
