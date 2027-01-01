@@ -12,8 +12,8 @@ import forge_setup as forge
 
 
 # Ядро диалога и инструменты сборки обновляются независимо.
-REVISION = "5f21573391f0fce4f975156fcb25edf4c61f2782"
-SOURCES = "0f6f6dec39b38028ddc12b4f8e024808a615ffeae0f2c4bc2e6293fe6cbadfb5"
+REVISION = "21ed65c26b4c0e49f1908562dcddf09872fd78f0"
+SOURCES = "9e36610e7352eef07bfe5637e7f2e7282f0ac320fb50cd68a036c0ccef16871a"
 JSON_SHA = "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed"
 SRC = "app/src/main/java/com/uroboros"
 MODELS = ("gguf_lib/src/main/java", "whisper_lib/src/main/java")
@@ -61,7 +61,6 @@ def assemble(src, out, env, *, planner=False, product=None):
                    "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", home, "-nowarn",
                    "-cp", cp, "-d", classes, "@" + str(args), start.ROOT / entry,
                    start.ROOT / "DesktopAlexander.kt", start.ROOT / "WindowsChain.kt",
-                   start.ROOT / "ForgeQuestions.kt",
                    start.ROOT / "WindowsRules.kt", start.ROOT / "WindowsCalculator.kt",
                    start.ROOT / "WindowsDiscount.kt", start.ROOT / "WindowsExperiment.kt",
                    start.ROOT / "WindowsDelivery.kt", start.ROOT / "WindowsRepair.kt",
