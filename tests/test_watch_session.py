@@ -75,6 +75,48 @@ class WatchSession(unittest.TestCase):
         self.assertEqual(report["all"]["wait_delta"], [1196, 0, -2392])
         self.assertEqual(report["all"]["cautious_delta"], [268, 0, -536])
 
+    def test_pause_groups_before_the_next_observation(self):
+        source = self.current_sandbox()
+        probe = Path(__file__).resolve().with_name("watch_pause_groups.py")
+        report = json.loads(subprocess.check_output([sys.executable, "-B", "-S", probe], timeout=90,
+                                                    env={**os.environ, "PYTHONPATH": str(source)}))
+        warm = report["warm"]
+        counts = {"extra/none": 978, "extra/agree": 922, "extra/dissent": 910,
+                  "same/none": 26448, "same/agree": 9906, "same/dissent": 670}
+        self.assertEqual(warm["cells"], {"silent/none": {"ABSTAIN": 2252},
+                                         **{k: dict(MATCH=n, MISS=n) for k, n in counts.items()}})
+        self.assertEqual(warm["extra_lengths"], {"3": 1452, "4": 3376, "5": 744, "6": 48})
+        self.assertEqual(report["windows"], {"silent": 3498, "12/0": 2, "11/0": 22, "11/1": 2,
+                                             "10/0": 110, "10/1": 20, "10/2": 2,
+                                             "9/0": 330, "9/1": 90, "9/2": 18, "9/3": 2})
+        # Все новые ряды оценены по тем же группам, включая неудачный перенос.
+        cases = {"prior_groups": (3962, 1218, 74, 193), "prior_return": (900, 180, 0, 72),
+                 "prior_edges": (462, 150, 0, 36), "prior_random": (3008, 2552, 4, 8),
+                 "persistent": (11520, 2998, 69, 572), "shuffled": (11520, 8275, 60, 45),
+                 "isolated": (11520, 573, 103, 14), "project": (504, 106, 2, 4)}
+        results = dict(report["transfer"], project=report["project"])
+        self.assertEqual(set(results), set(cases))
+        for name, (steps, abstain, x, y) in cases.items():
+            with self.subTest(name=name):
+                stats = results[name]
+                self.assertEqual((stats["steps"], stats["abstain"]), (steps, abstain))
+                self.assertEqual(stats["all"]["match"] + stats["all"]["miss"], steps - abstain)
+                self.assertEqual(stats["repeated"], dict(match=x, miss=y, delta2=x - y, delta4=x - 3 * y))
+        self.assertEqual(results["persistent"]["example"], dict(MATCH=14, MISS=117))
+        self.assertEqual(results["shuffled"]["example"], dict(MATCH=6, MISS=6))
+        self.assertEqual(results["isolated"]["example"], dict(MATCH=22, MISS=2))
+        # Один и тот же проверочный ряд подан после двух разных предысторий.
+        prior = report["recurrence"]
+        for kind, right, wrong in (("persistent", 144, 1404), ("isolated", 234, 33)):
+            for source_kind in ("persistent", "isolated"):
+                groups = prior[source_kind + "/" + kind]
+                self.assertEqual(sum(row["MATCH"] for row in groups.values()), right)
+                self.assertEqual(sum(row["MISS"] for row in groups.values()), wrong)
+        self.assertEqual(prior["persistent/persistent"]["MISS"], dict(MATCH=135, MISS=1295))
+        self.assertEqual(prior["persistent/isolated"]["MISS"], dict(MATCH=223, MISS=29))
+        self.assertEqual(prior["isolated/persistent"]["MISS"], dict(MATCH=8, MISS=68))
+        self.assertEqual(prior["isolated/isolated"]["MISS"], dict(MATCH=26, MISS=2))
+
     def test_shared_forecast_during_warmup(self):
         source = self.current_sandbox()
         probe = Path(__file__).resolve().with_name("watch_warmup.py")
