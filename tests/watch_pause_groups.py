@@ -1,7 +1,11 @@
 """Какие ответы снимает теневое ожидание. На входе только биты событий."""
+import argparse
 from collections import Counter, defaultdict
 from itertools import product, takewhile
 import json
+from pathlib import Path
+from random import Random
+import subprocess
 
 from app import forge_watch as fw
 from watch_delay import A, B, BITS, VIEWS
@@ -118,10 +122,65 @@ def measure(rows):
                 repeated=cost(lambda votes, tail: tail >= 2),
                 # При 11 или 12 голосах за прогноз двух последних против быть не может.
                 single_same_votes=cost(lambda votes, tail: votes <= 10 and tail == 1),
+                example=dict(histories[(True,) * 10 + (False,) * 2]),
                 mixed=sum(bool(v["MATCH"] and v["MISS"]) for v in histories.values()),
                 floor=sum(min(v["MATCH"], v["MISS"]) for v in histories.values()),
                 cells={f"{v}/{t}": dict(values) for (v, t), values in sorted(cells.items())})
 
 
+def project_rows():
+    """Только признаки изменения групп путей, без содержимого и сведений о людях."""
+    source = "0f039f8d5d39b0e484c859bc5fb0b50f120047ee"
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=Path(__file__).resolve().parents[1])
+
+    commits = git("rev-list", "--first-parent", "--reverse", "-n", "97", source).decode().splitlines()
+    if len(commits) != 97 or commits[0] != "43806296bac7fdbd135ebefe94c334edcd95f5e0":
+        raise RuntimeError("для сверки нужны 96 переходов истории до 0f039f8")
+    columns = []
+    for left, right in zip(commits, commits[1:]):
+        paths = git("diff", "--no-renames", "--name-only", "-z", left, right).split(b"\0")
+        dirs = [any(path.startswith(d) for path in paths) for d in (b"tests/", b"construction/", b"communication/")]
+        types = [any(path.endswith(ext) for path in paths) for ext in (b".py", b".kt", b".md")]
+        columns.append(dirs + types)
+    return tuple(zip(*columns))
+
+
+def transfer():
+    from experiments.watch_pauses import held_out
+
+    cases = defaultdict(list)
+    for group, row, _ in held_out():
+        label = "edges" if group.startswith("edge") else group
+        cases["prior_" + label].append(row)
+    switch, shuffle, noise = (Random(i) for i in (89001, 89002, 89003))
+    for i in range(64):
+        base = state = bool(i % 2)
+        row = []
+        for _ in range(192):
+            if switch.randrange(16) == 0:
+                state = not state
+            row.append(state != (switch.randrange(32) == 0))
+        cases["persistent"].append(tuple(row))
+        shuffle.shuffle(row)
+        cases["shuffled"].append(tuple(row))
+        cases["isolated"].append(tuple(base != (noise.randrange(8) == 0) for _ in range(192)))
+    return {name: measure(rows) for name, rows in cases.items()}
+
+
+def saved_rows():
+    lines = Path(__file__).with_name("watch_change_series.txt").read_text(encoding="ascii").splitlines()
+    if len(lines) != 6 or any(len(row) != 96 or set(row) - {"0", "1"} for row in lines):
+        raise ValueError("ожидались шесть последовательностей по 96 признаков")
+    return tuple(tuple(ch == "1" for ch in row) for row in lines)
+
+
 if __name__ == "__main__":
-    print(json.dumps(dict(warm=two_targets(), windows=windows()), indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-git", action="store_true", help="сверить обезличенные ряды с историей стенда")
+    args = parser.parse_args()
+    if args.check_git and project_rows() != saved_rows():
+        raise AssertionError("ряды разошлись с историей проекта")
+    print(json.dumps(dict(warm=two_targets(), windows=windows(), transfer=transfer(),
+                          project=measure(saved_rows())), indent=2))
