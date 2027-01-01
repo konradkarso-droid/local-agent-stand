@@ -35,6 +35,13 @@ class WatchSession(unittest.TestCase):
                         "tests.test_portable.WatchPortableTest.test_only_verified_observations_replace_forecast_history"],
                        cwd=source, check=True, timeout=15)
 
+    def test_forecast_targets_with_stand_patches(self):
+        source = self.current_sandbox()
+        subprocess.run([sys.executable, "-B", "-S", "-m", "unittest",
+                        "tests.test_portable.WatchPortableTest.test_forecast_follows_target_sets_in_mixed_streams",
+                        "tests.test_portable.WatchPortableTest.test_target_history_survives_renumbering_but_not_eviction"],
+                       cwd=source, check=True, timeout=15)
+
     @unittest.skipUnless(sys.platform == "linux" and find_spec("wasmtime"), "нужны Linux и Wasmtime")
     def test_paired_watch_attempts_with_stand_patches(self):
         source = self.current_sandbox()
@@ -169,7 +176,7 @@ class WatchSession(unittest.TestCase):
                 self.assertEqual(first.download(1), ("result.txt", data))
 
     def test_known_prior_installations_are_not_replaced(self):
-        for revision in (start.ATTEMPT_REVISION, start.ORDER_REVISION, start.MISSED_REVISION,
+        for revision in (start.CYCLE_REVISION, start.ATTEMPT_REVISION, start.ORDER_REVISION, start.MISSED_REVISION,
                          start.DISPLAY_REVISION, start.SESSION_REVISION, start.INBOUND_REVISION, start.LEGACY_REVISION):
             with (
                 self.subTest(revision=revision), tempfile.TemporaryDirectory() as work,
@@ -179,6 +186,8 @@ class WatchSession(unittest.TestCase):
                 git.side_effect = lambda _, cmd, *args, **kw: revision if cmd == "rev-parse" else ""
                 self.assertEqual(start.prepare(install=False), Path(work) / "prostranstvo")
                 self.assertIn("отдельной папке", err.getvalue())
+                if revision == start.CYCLE_REVISION:
+                    self.assertIn("другие файлы", err.getvalue())
                 if revision == start.ATTEMPT_REVISION:
                     self.assertIn("другие задачи", err.getvalue())
                 if revision == start.ORDER_REVISION:

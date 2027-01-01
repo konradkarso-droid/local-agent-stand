@@ -102,36 +102,40 @@ Hugging Face с проверкой контрольной суммы и вызв
 
 В новой установке Linux на экране Песочницы откройте «Файлы обмена».
 Часовой Кузницы сравнивает версии между просмотром и запуском, показывает
-прогноз обращения к ним и сверку по журналу. [Как повторить опыт](https://github.com/konradkarso-droid/Sandbox/blob/6962a28a2d698b0594d946f7b90ed0e5925dc3e5/prostranstvo/docs/workspace_exchange.md#часовой-кузницы).
+прогноз обращения к ним и сверку по журналу. [Как повторить опыт](https://github.com/konradkarso-droid/Sandbox/blob/7457adb86e58dcbf7dca7cba5befa1f97f06236d/prostranstvo/docs/workspace_exchange.md#часовой-кузницы).
 При выдаче получатель сверяет оплаченную заявку, сеанс, одобрение и содержимое файла.
 Копия результата и квитанции из другой вкладки не заменяет согласие.
-[Порядок проверки и восстановления после сбоя](https://github.com/konradkarso-droid/Sandbox/blob/6962a28a2d698b0594d946f7b90ed0e5925dc3e5/prostranstvo/docs/forge_watch_boundaries.md).
+[Порядок проверки и восстановления после сбоя](https://github.com/konradkarso-droid/Sandbox/blob/7457adb86e58dcbf7dca7cba5befa1f97f06236d/prostranstvo/docs/forge_watch_boundaries.md).
 Если вход изменился после просмотра, Часовой предлагает сверить его при
 подтверждении выдачи. У каждой заявки видны номер и результат последней
-проверки. [Опыт с двумя одноимёнными файлами](https://github.com/konradkarso-droid/Sandbox/blob/6962a28a2d698b0594d946f7b90ed0e5925dc3e5/prostranstvo/docs/workspace_exchange.md#проверка-окна-выдачи)
+проверки. [Опыт с двумя одноимёнными файлами](https://github.com/konradkarso-droid/Sandbox/blob/7457adb86e58dcbf7dca7cba5befa1f97f06236d/prostranstvo/docs/workspace_exchange.md#проверка-окна-выдачи)
 показывает, как сервер отказывает в скачивании после подмены. Часовой
 наблюдает за этапами и не может сам разрешить скачивание.
 
-[История прогнозов](https://github.com/konradkarso-droid/Sandbox/blob/6962a28a2d698b0594d946f7b90ed0e5925dc3e5/prostranstvo/docs/forge_watch_cycle.md)
+[История прогнозов](https://github.com/konradkarso-droid/Sandbox/blob/7457adb86e58dcbf7dca7cba5befa1f97f06236d/prostranstvo/docs/forge_watch_cycle.md)
 разделена по заданию, набору задач, языку правил, модулю агента,
-модели и подтверждённому адресату. Часовой хранит в памяти до восьми
-историй по 12 проверенных ответов. Для нового задания или после
-вытеснения старой истории он ждёт три наблюдения. При выдаче сервер
+модели и подтверждённому адресату. Для каждого
+[набора отслеживаемых имён](https://github.com/konradkarso-droid/Sandbox/blob/7457adb86e58dcbf7dca7cba5befa1f97f06236d/prostranstvo/docs/forge_watch_targets.md)
+Часовой ведёт отдельную историю. Если после просмотра менялся только
+один файл, прогноз относится к нему. При частых переименованиях
+прогноз может не появиться. В памяти остаётся до восьми историй по
+12 проверенных ответов. Для новой истории или после вытеснения старой
+Часовой ждёт три наблюдения. При выдаче сервер
 выбирает наблюдение текущего прогона, когда запрос доходит до обработки.
 
-Если Часовой [пропустил одну сверку](https://github.com/konradkarso-droid/Sandbox/blob/6962a28a2d698b0594d946f7b90ed0e5925dc3e5/prostranstvo/docs/forge_watch_boundaries.md#пропуск-одной-сверки),
+Если Часовой [пропустил одну сверку](https://github.com/konradkarso-droid/Sandbox/blob/7457adb86e58dcbf7dca7cba5befa1f97f06236d/prostranstvo/docs/forge_watch_boundaries.md#пропуск-одной-сверки),
 у этой заявки появится «нет данных». Сообщение получателя об отказе
 сохранится. При следующем скачивании Часовой снова покажет результат,
 если видел одобрение и получил сведения о проверке.
 
-Если окно получило [ответы в другом порядке](https://github.com/konradkarso-droid/Sandbox/blob/6962a28a2d698b0594d946f7b90ed0e5925dc3e5/prostranstvo/docs/forge_watch_order.md),
+Если окно получило [ответы в другом порядке](https://github.com/konradkarso-droid/Sandbox/blob/7457adb86e58dcbf7dca7cba5befa1f97f06236d/prostranstvo/docs/forge_watch_order.md),
 запоздалый ответ не вернёт отключённую папку. При потере ответа на
 повторное открытие текущей папки вместо прежних сверок появится «нет данных».
 Уже отправленные на сервер команды это не отменяет.
 
 Если при скачивании временно недоступен журнал, получатель откажет.
 После восстановления журнала Часовой покажет «нет данных» до новой
-[сверки этой заявки](https://github.com/konradkarso-droid/Sandbox/blob/6962a28a2d698b0594d946f7b90ed0e5925dc3e5/prostranstvo/docs/forge_watch_attempts.md).
+[сверки этой заявки](https://github.com/konradkarso-droid/Sandbox/blob/7457adb86e58dcbf7dca7cba5befa1f97f06236d/prostranstvo/docs/forge_watch_attempts.md).
 Если Часовой пропустил само одобрение, для восстановления наблюдения
 понадобится снова подтвердить выдачу. Решение получателя остаётся в силе.
 
@@ -148,7 +152,8 @@ Hugging Face с проверкой контрольной суммы и вызв
 PYTHONPATH=.stand/Sandbox/prostranstvo python3 -B -m unittest discover -s tests -p test_watch_session.py -v
 ```
 
-Старые установки остаются на своих версиях. В `1b74164` прогноз может
+Старые установки остаются на своих версиях. В `6962a28` прогноз может
+опираться на другие файлы той же задачи. В `1b74164` прогноз может
 учитывать другую задачу или адресата. При смене прогона во время ожидания
 запроса возможна устаревшая сверка.
 В `3c6495c` при временной потере журнала может остаться результат прошлой
@@ -166,7 +171,7 @@ PYTHONPATH=.stand/Sandbox/prostranstvo python3 -B -m unittest discover -s tests 
 
 ## Версии и следующий шаг
 
-- [Sandbox 6962a28][sandbox] отвечает за изоляцию, загрузку GGUF, доступ к
+- [Sandbox 7457adb][sandbox] отвечает за изоляцию, загрузку GGUF, доступ к
   инструментам и журнал. Патч стенда добавляет метаданные Hugging Face и явную
   остановку при ошибке движка или изоляции.
 - [Александр и Кузница][mobile] развиваются в agent-mobile. Телефон остаётся
@@ -178,7 +183,7 @@ PYTHONPATH=.stand/Sandbox/prostranstvo python3 -B -m unittest discover -s tests 
   состояния по номеру поручения. Приложения SMS не отправляют.
   Полноценное делегирование через Врата и перенос памяти остаются отдельными задачами.
 
-[sandbox]: https://github.com/konradkarso-droid/Sandbox/tree/6962a28a2d698b0594d946f7b90ed0e5925dc3e5
+[sandbox]: https://github.com/konradkarso-droid/Sandbox/tree/7457adb86e58dcbf7dca7cba5befa1f97f06236d
 [plan]: https://github.com/konradkarso-droid/agent-mobile/blob/main/PLAN.md
 [mobile]: https://github.com/konradkarso-droid/agent-mobile/tree/main
 
