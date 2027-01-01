@@ -27,23 +27,30 @@ class Problem:
 def problems(data):
     """Только открытый реестр R134, без отчётов ядра и планов."""
     tasks, keys = rebuild_registry(data)
-    result = {}
+    entries = json.loads(data)
+    rows = ((a, t, keys.get(a, ())) for a, t in tasks.items())
+    return {a: p for a, p in prepared(entries, rows) if p is not None}
+
+
+def prepared(entries, tasks):
     seen = set()
-    for a, (n, key, pool, xs, ys, tests, labels) in enumerate(json.loads(data)):
+    for entry, (a, t, keys) in zip(entries, tasks, strict=True):
+        n, key, pool, xs, ys, tests, _ = entry
         if (n, key) in seen:
             raise ValueError("Повтор задачи")
         seen.add((n, key))
-        if a not in keys:
+        if not keys:
+            yield a, None
             continue
-        t = tasks[a]
         if len(set(tests)) < 2 or any(len(row) != 3 for row in t.labels):
             raise ValueError("Неполный реестр")
         case = Case(key, tuple(map(tuple, pool)), tuple(xs), tuple(ys), tuple(tests),
                     t.rows, forecasts(t.paths, tests))
         targets, hard = project(t.rows, t.masks)
+        if hard != keys:
+            raise ValueError("Неверные группы")
         packed = replace(case, key=key + "/double", rows=targets)
-        result[a] = Problem(n, case, t.paths, t.labels, packed, hard, tuple(groups(t.rows)))
-    return result
+        yield a, Problem(n, case, t.paths, t.labels, packed, hard, tuple(groups(t.rows)))
 
 
 def unresolved(case, pair, group):
