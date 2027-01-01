@@ -94,6 +94,7 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
     private val study = WindowStudy()
     private val chain = ChainDialog()
     private val calculator = CalculatorDialogue()
+    private var offer: OpenExamples? = null
     private val save = JButton("Сохранить…").apply { isVisible = false }
     private var ready: VerifiedProduct? = null
     private var original: Original? = null
@@ -308,6 +309,7 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
         workspace.showBuild(null)
         chain.clear()
         calculator.clear()
+        offer = null
         ready = null
         original = null
         save.isVisible = false
@@ -391,6 +393,7 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
         protectedFolder: Path? = null, modelCheck: Boolean = false,
         success: (T) -> String
     ) {
+        offer = null
         val alternativeFolder = alternative
         val order = approval?.order as? CalculatorOrder
         val saving = continuation != null
@@ -459,9 +462,13 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
                         "Квитанция не создана. Расчёт не запускал. План снят."
                     } else if (e.cause is FalconStop)
                         (e.cause as FalconStop).explanation + " Повтора не будет."
-                    else if (e.cause is ControlMismatch)
-                        "Программу не выдал. " + OrderJournal.StopCause.CONTROL.advice
-                    else if (e.cause is ExperimentMismatch)
+                    else if (e.cause is ControlMismatch) {
+                        offer = (e.cause as ControlMismatch).offer
+                        val hint = if (offer == null) "" else
+                            " Чтобы сохранить открытые примеры, ответь сейчас «Новый заказ с повтором». " +
+                            "Задам новый вопрос, затем попрошу отдельный контроль и подтверждение плана."
+                        "Программу не выдал. " + OrderJournal.StopCause.CONTROL.advice + hint
+                    } else if (e.cause is ExperimentMismatch)
                         OrderJournal.StopCause.EXPERIMENT.advice
                     else if (e.cause is OriginalMismatch && ready != null) {
                         "Проверенную копию оставил в этом окне. Восстанови исходную версию в прежней папке " +
@@ -513,6 +520,8 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
         if (active != null || ready != null) return
         val text = field.text.trim()
         if (text.isEmpty() && !calculator.awaitingRows) return
+        val previous = offer
+        offer = null
         field.text = ""
         if (text.isNotEmpty()) write("Вы", text.take(1600))
         val idle = !planning.waiting && !chain.active && !calculator.active
@@ -560,7 +569,7 @@ internal class Window(private val journal: () -> OrderJournal) : JPanel(BorderLa
             }
             return
         }
-        val build = if (planning.waiting || chain.active) null else calculator.receive(text)
+        val build = if (planning.waiting || chain.active) null else calculator.receive(text, previous)
         if (build != null) {
             study.leaveTopic()
             updateModelButton()

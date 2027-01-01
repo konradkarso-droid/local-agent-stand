@@ -4,6 +4,7 @@ import com.uroboros.calculator.Calculation
 import com.uroboros.calculator.Joined
 import com.uroboros.calculator.Discount
 import com.uroboros.calculator.Threshold
+import com.uroboros.will.forge.ForgeQuestions
 import com.uroboros.will.forge.RepairBoards
 import org.json.JSONObject
 
@@ -231,26 +232,50 @@ internal class Formula private constructor(val id: String, val root: Term, val s
             return original
         }
 
-        private fun separatesAll(matches: List<Formula>, x: List<Int>): Boolean {
-            val seen = hashSetOf<Int>()
-            return matches.all { seen.add(it.value(x)) }
-        }
-
         // R62–63. На следующем уточнении можно избежать ещё одного
         // числового вопроса даже при подтверждении спорной строки.
         // Вне полного разделения не меняем выбор R61.
         fun resolveAll(current: List<Int>, matches: List<Formula>): List<Int> {
-            val pair = Joined.questions(current.size)
-            val choices = sequence {
-                yield(current)
-                yieldAll(pair)
-                for (row in pair) yieldAll(neighbours(row, -1))
-                for (k in 1..5) for (a in pair.indices) {
-                    val x = pair[a].zip(pair[1 - a]) { u, v -> u + k * v }
-                    if (x.all { it in 1..100 }) yield(x)
-                }
+            val choices = sequenceOf(current) + extendedQuestions(current.size)
+            return ForgeQuestions.separate(matches, choices.toList(), predict = Formula::value) ?: current
+        }
+
+        private fun extendedQuestions(n: Int) = sequence {
+            val pair = Joined.questions(n)
+            yieldAll(pair)
+            for (row in pair) yieldAll(neighbours(row, -1))
+            for (k in 1..5) for (a in pair.indices) {
+                val x = pair[a].zip(pair[1 - a]) { u, v -> u + k * v }
+                if (x.all { it in 1..100 }) yield(x)
             }
-            return choices.distinct().firstOrNull { separatesAll(matches, it) } ?: current
+        }
+
+        private fun smallQuestions(n: Int) = buildList<List<Int>> {
+            fun permutations(prefix: List<Int>, tail: List<Int>) {
+                if (tail.isEmpty()) add(prefix)
+                for (value in tail) permutations(prefix + value, tail - value)
+            }
+            permutations(emptyList(), listOf(2, 3, 5, 7).take(n))
+        }
+
+        // R64–67. Один новый вопрос должен разделить все живые правила,
+        // включая исходное. Из прежнего контроля известны только занятые входы.
+        fun freshQuestion(matches: List<Formula>, n: Int, occupied: Set<List<Int>>): List<Int>? {
+            require(matches.size > 1)
+            val small = smallQuestions(n)
+            val first = ForgeQuestions.separate(matches, small + extendedQuestions(n), occupied,
+                predict = Formula::value) ?: return null
+            val limit = first.max()
+            if (limit <= 7) return first
+            // Меньшие входы иногда требуют большего ответа. Сравниваем
+            // по каждому правилу, пока ни один из ответов владельца не известен.
+            val bounds = matches.associateWith { kotlin.math.abs(it.value(first)) }
+            val extra = small.asSequence().flatMap { neighbours(it, -1) } +
+                small.asSequence().map { row -> row.map { 2 * it + 1 } }
+            val eligible = extra.filter { it.max() <= limit }.toList()
+            return ForgeQuestions.separate(matches, eligible, occupied) { rule, x ->
+                rule.value(x).takeIf { kotlin.math.abs(it) <= bounds.getValue(rule) }
+            } ?: first
         }
 
         // R58–59. Сохраняем срок каждой цели, которая раньше закрывалась
@@ -260,9 +285,8 @@ internal class Formula private constructor(val id: String, val root: Term, val s
             val current = question(matches, n, expanded = true)
             val counts = matches.groupingBy { it.value(current) }.eachCount()
             if (counts.size == matches.size) return current
-            for (row in Joined.questions(n)) for (x in neighbours(row, -1)) {
-                if (separatesAll(matches, x)) return x
-            }
+            val nearby = Joined.questions(n).flatMap { neighbours(it, -1) }
+            ForgeQuestions.separate(matches, nearby, predict = Formula::value)?.let { return it }
             val old = question(previous, n, expanded = true)
             if (old == current) return current
             val prior = previous.groupingBy { it.value(old) }.eachCount()
@@ -289,11 +313,7 @@ internal class Formula private constructor(val id: String, val root: Term, val s
                 return scores.filter { it.second == best }.map { it.first }
             }
             val probes = (0 until (1 shl n)).map { bits -> List(n) { (bits shr it) and 1 } }.toMutableList()
-            fun permutations(prefix: List<Int>, tail: List<Int>) {
-                if (tail.isEmpty()) probes.add(prefix)
-                for (value in tail) permutations(prefix + value, tail - value)
-            }
-            permutations(emptyList(), listOf(2, 3, 5, 7).take(n))
+            probes.addAll(smallQuestions(n))
             val scored = probes.map { x ->
                 val sizes = matches.groupingBy { it.value(x) }.eachCount().values
                 Triple(x, sizes.max(), sizes.sumOf { it * it })

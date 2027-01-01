@@ -2,6 +2,7 @@ package com.uroboros.will.tasks
 
 import com.uroboros.calculator.Calculation
 import com.uroboros.calculator.Joined
+import com.uroboros.will.forge.ForgeQuestions
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipFile
@@ -204,10 +205,124 @@ private fun distinctControl() {
     check(good.checked("CALC2 6 624 26").formula.id == "aab+c+*")
 }
 
+// Одинаковые открытые примеры и совершенно разные ошибки контроля.
+// Старый ответ не участвует в выборе вопроса и не переносится в выдачу.
+private fun afterMismatch(root: Path) {
+    val chat = CalculatorDialogue()
+    fun say(s: String) = checkNotNull(chat.receive(s)).also { check(it.permit == null) }.text
+    fun confirm() = checkNotNull(chat.receive("Подтверждаю")?.permit)
+    val book = OrderJournal(root.resolve("journal"))
+    val first = "CALC1 19 0 158"
+    fun stopped(expected: Int): Pair<String, OpenExamples> {
+        say("Сделай калькулятор")
+        say("цена длина вес")
+        say("4 3 7 = 19")
+        say("")
+        say("0 0 0 = 0")
+        say("16 9 14 = $expected")
+        say("")
+        val permit = confirm()
+        val worker = ChainProcess()
+        val cause = runCatching {
+            worker.recorded(book, permit) {
+                val steps = OrderSteps(permit, checkNotNull(worker.ticket))
+                steps.start(permit)
+                WindowCycle().once({ first }) { steps.verify(permit, it) }
+            }
+        }.exceptionOrNull() as ControlMismatch
+        check(!chat.active && runCatching { permit.consume() }.isFailure)
+        check("Контроль не сошёлся" in book.describe(permit.id))
+        return permit.id to checkNotNull(cause.offer)
+    }
+
+    val (old, offer) = stopped(143)
+    check(offer.rows.single().line() == "4 3 7 = 19")
+    check(offer.retired == setOf(listOf(0, 0, 0), listOf(16, 9, 14)))
+    fun begin(seed: OpenExamples): String {
+        val reply = checkNotNull(chat.receive("Новый заказ с повтором", seed))
+        check(reply.permit == null && "на входах" in reply.text)
+        return reply.text
+    }
+    val prompt = begin(offer)
+    val x = prompt.substringAfter("на входах ").substringBefore('?').split(' ').map(String::toInt)
+    check(x !in offer.retired && x != offer.rows.single().inputs)
+    check("исключает все" in say("2147483647"))
+    say("Исправить 1")
+    check("прошлом контроле" in say("16 9 14 = 143"))
+    check(say("Назад") == prompt)
+    val (a, b, c) = x
+    val answer = a*c-b*b
+    check("контрольный пример" in say(answer.toString()))
+    check("прошлом контроле" in say("0 0 0 = 0"))
+    check("прошлом контроле" in say("16 9 14 = 143"))
+    check("хотя бы один" in say(""))
+    say("-7 11 13 = -212")
+    check("Подтверждаю" in say(""))
+    val permit = confirm()
+    check(permit.id != old && permit.before == null)
+    val ticket = book.begin(permit.kind, permit.id)
+    val steps = OrderSteps(permit, ticket)
+    val wire = steps.start(permit)
+    for (row in offer.retired) check(row.joinToString(",", "[", "]") !in wire)
+    val verified = steps.verify(permit, "CALC2 19 $answer -212")
+    check(verified.formula.id == "ac*bb*-" && verified.controlCount == 1)
+    steps.complete(verified)
+    val folder = Delivery.save(verified, root, ChainProcess(continuation = ticket))
+    check(Original.read(folder).state.examples == offer.rows + Example(x, answer))
+    check("Программа выдана" in book.describe(permit.id) && "не выдана" in book.describe(old))
+
+    // Ошибся человек в контрольном числе. Правильная простая формула остаётся.
+    check(begin(stopped(-987654).second) == prompt)
+    val simple = a*b+c
+    check("контрольный пример" in say(simple.toString()))
+    say("-7 11 13 = -64")
+    say("")
+    check(!confirm().order.checked("CALC1 19 $simple -64").formula.repeated)
+    begin(stopped(147).second)
+    say("Отмена")
+    check(!chat.active && chat.receive("Подтверждаю")?.permit == null)
+    val rule = Formula.all(3).single { it.value(listOf(4, 3, 7)) == 19 }
+    val rows = (1..15).map { Example(listOf(it, 0, 0), 0) }
+    val controls = listOf(Example(listOf(16, 9, 14), 143))
+    val full = CalculatorOrder(offer.labels, rule, rows, controls)
+    val noRoom = runCatching { full.checked("CALC1 " + "0 ".repeat(15) + "158") }.exceptionOrNull()
+    check(noRoom is ControlMismatch && noRoom.offer == null)
+    val repair = CalculatorOrder(offer.labels, rule, offer.rows, controls, "original")
+    val stoppedRepair = runCatching { repair.checked("CALC1 19 158") }.exceptionOrNull()
+    check(stoppedRepair is ControlMismatch && stoppedRepair.offer == null)
+    val corrupt = runCatching { repair.checked("CALC1 19 143") }.exceptionOrNull()
+    check(corrupt is IllegalStateException)
+    check(Formula.freshQuestion(listOf(rule, rule), 3, emptySet()) == null)
+}
+
+// Для нескольких решений первое расхождение ещё не гарантирует выбор.
+private fun sharedQuestions() {
+    val trials = listOf("контроль", "частично", "частично", "неизвестно", "полностью")
+    val rules = listOf("а", "б", "в")
+    val used = setOf("контроль")
+    val visits = mutableListOf<String>()
+    fun predict(rule: String, x: String): String? {
+        visits += x
+        return when (x) {
+            "частично" -> if (rule == "в") "а" else rule
+            "неизвестно" -> null
+            "полностью" -> rule
+            else -> error("Повтор контрольной строки")
+        }
+    }
+    check(ForgeQuestions.separate(rules, trials, used, 7, ::predict) == "полностью")
+    check(visits.size == 7 && visits.count { it == "частично" } == 3)
+    check(ForgeQuestions.separate(rules, trials, used, 6, ::predict) == null)
+    check(ForgeQuestions.separate(rules, trials, trials.toSet(), 7, ::predict) == null)
+    check(ForgeQuestions.separate(rules.take(1), trials, used, 7, ::predict) == null)
+}
+
 fun main(args: Array<String>) {
+    sharedQuestions()
     distinctControl()
     ambiguity()
     val root = Files.createDirectory(Path.of(args.single()).resolve("repeat-probe")).toRealPath()
+    afterMismatch(Files.createDirectory(root.resolve("after-control")))
     for (n in 3..4) {
         val all = Formula.all(n, expanded = true)
         val simple = Formula.all(n)
@@ -231,5 +346,5 @@ fun main(args: Array<String>) {
     }
     check(runCatching { Calculation.read("aa*b*c+|0,1,1,2,4", 3) }.isFailure)
     check(runCatching { Calculation.read("aa*b*c*d*", 4).run(listOf(1,2,3,4)) }.isFailure)
-    println("F29 · проверены все 7 552 новые формулы, контроль и две выдачи")
+    println("F29 · проверены 7 552 формулы, контроль, новый заказ после отказа и три выдачи")
 }
