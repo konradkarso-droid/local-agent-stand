@@ -2,6 +2,7 @@ package com.uroboros.will.tasks
 
 import com.uroboros.calculator.Calculation
 import com.uroboros.calculator.Joined
+import com.uroboros.will.forge.ForgeQuestions
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipFile
@@ -294,7 +295,30 @@ private fun afterMismatch(root: Path) {
     check(Formula.freshQuestion(listOf(rule, rule), 3, emptySet()) == null)
 }
 
+// Для нескольких решений первое расхождение ещё не гарантирует выбор.
+private fun sharedQuestions() {
+    val trials = listOf("контроль", "частично", "частично", "неизвестно", "полностью")
+    val rules = listOf("а", "б", "в")
+    val used = setOf("контроль")
+    val visits = mutableListOf<String>()
+    fun predict(rule: String, x: String): String? {
+        visits += x
+        return when (x) {
+            "частично" -> if (rule == "в") "а" else rule
+            "неизвестно" -> null
+            "полностью" -> rule
+            else -> error("Повтор контрольной строки")
+        }
+    }
+    check(ForgeQuestions.separate(rules, trials, used, 7, ::predict) == "полностью")
+    check(visits.size == 7 && visits.count { it == "частично" } == 3)
+    check(ForgeQuestions.separate(rules, trials, used, 6, ::predict) == null)
+    check(ForgeQuestions.separate(rules, trials, trials.toSet(), 7, ::predict) == null)
+    check(ForgeQuestions.separate(rules.take(1), trials, used, 7, ::predict) == null)
+}
+
 fun main(args: Array<String>) {
+    sharedQuestions()
     distinctControl()
     ambiguity()
     val root = Files.createDirectory(Path.of(args.single()).resolve("repeat-probe")).toRealPath()

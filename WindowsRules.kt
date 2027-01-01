@@ -4,6 +4,7 @@ import com.uroboros.calculator.Calculation
 import com.uroboros.calculator.Joined
 import com.uroboros.calculator.Discount
 import com.uroboros.calculator.Threshold
+import com.uroboros.will.forge.ForgeQuestions
 import com.uroboros.will.forge.RepairBoards
 import org.json.JSONObject
 
@@ -231,17 +232,12 @@ internal class Formula private constructor(val id: String, val root: Term, val s
             return original
         }
 
-        private fun separatesAll(matches: List<Formula>, x: List<Int>): Boolean {
-            val seen = hashSetOf<Int>()
-            return matches.all { seen.add(it.value(x)) }
-        }
-
         // R62–63. На следующем уточнении можно избежать ещё одного
         // числового вопроса даже при подтверждении спорной строки.
         // Вне полного разделения не меняем выбор R61.
         fun resolveAll(current: List<Int>, matches: List<Formula>): List<Int> {
             val choices = sequenceOf(current) + extendedQuestions(current.size)
-            return choices.distinct().firstOrNull { separatesAll(matches, it) } ?: current
+            return ForgeQuestions.separate(matches, choices.toList(), predict = Formula::value) ?: current
         }
 
         private fun extendedQuestions(n: Int) = sequence {
@@ -267,23 +263,18 @@ internal class Formula private constructor(val id: String, val root: Term, val s
         fun freshQuestion(matches: List<Formula>, n: Int, occupied: Set<List<Int>>): List<Int>? {
             require(matches.size > 1)
             val small = smallQuestions(n)
-            val first = (small.asSequence() + extendedQuestions(n)).distinct().firstOrNull {
-                it !in occupied && separatesAll(matches, it)
-            } ?: return null
+            val first = ForgeQuestions.separate(matches, small + extendedQuestions(n), occupied,
+                predict = Formula::value) ?: return null
             val limit = first.max()
             if (limit <= 7) return first
             // Меньшие входы иногда требуют большего ответа. Сравниваем
             // по каждому правилу, пока ни один из ответов владельца не известен.
-            val bounds = matches.map { kotlin.math.abs(it.value(first)) }
+            val bounds = matches.associateWith { kotlin.math.abs(it.value(first)) }
             val extra = small.asSequence().flatMap { neighbours(it, -1) } +
                 small.asSequence().map { row -> row.map { 2 * it + 1 } }
-            return extra.distinct().firstOrNull { x ->
-                if (x in occupied || x.max() > limit) return@firstOrNull false
-                val seen = hashSetOf<Int>()
-                matches.indices.all { i ->
-                    val y = matches[i].value(x)
-                    seen.add(y) && kotlin.math.abs(y) <= bounds[i]
-                }
+            val eligible = extra.filter { it.max() <= limit }.toList()
+            return ForgeQuestions.separate(matches, eligible, occupied) { rule, x ->
+                rule.value(x).takeIf { kotlin.math.abs(it) <= bounds.getValue(rule) }
             } ?: first
         }
 
@@ -294,9 +285,8 @@ internal class Formula private constructor(val id: String, val root: Term, val s
             val current = question(matches, n, expanded = true)
             val counts = matches.groupingBy { it.value(current) }.eachCount()
             if (counts.size == matches.size) return current
-            for (row in Joined.questions(n)) for (x in neighbours(row, -1)) {
-                if (separatesAll(matches, x)) return x
-            }
+            val nearby = Joined.questions(n).flatMap { neighbours(it, -1) }
+            ForgeQuestions.separate(matches, nearby, predict = Formula::value)?.let { return it }
             val old = question(previous, n, expanded = true)
             if (old == current) return current
             val prior = previous.groupingBy { it.value(old) }.eachCount()

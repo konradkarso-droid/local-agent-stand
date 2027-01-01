@@ -61,6 +61,7 @@ def assemble(src, out, env, *, planner=False, product=None):
                    "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", home, "-nowarn",
                    "-cp", cp, "-d", classes, "@" + str(args), start.ROOT / entry,
                    start.ROOT / "DesktopAlexander.kt", start.ROOT / "WindowsChain.kt",
+                   start.ROOT / "ForgeQuestions.kt",
                    start.ROOT / "WindowsRules.kt", start.ROOT / "WindowsCalculator.kt",
                    start.ROOT / "WindowsDiscount.kt", start.ROOT / "WindowsExperiment.kt",
                    start.ROOT / "WindowsDelivery.kt", start.ROOT / "WindowsRepair.kt",
