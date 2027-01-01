@@ -46,3 +46,21 @@ class NewQuestion(unittest.TestCase):
                 self.assertEqual(len(set(groups[label]) - old), 8)
                 old.update(groups[label])
             self.assertTrue(all(1 <= v <= 15 for row in r67.alternatives(n) for v in row))
+
+    def test_compare_disallows_missing_mismatched_and_repeated_rows(self):
+        import json
+        records, costs, window = [], [], []
+        for n in (3, 4):
+            for name in r67.starts(n):
+                if name != "scale":
+                    records.append(json.dumps(dict(n=n, label=name, totals=dict(
+                        groups=3, first_reused=1, wrong=4))))
+                costs.append(json.dumps(dict(n=n, label=name, guard=dict(
+                    solved=4, small=2, sum=37, peak=11, max_input=8))))
+                window.append(f"{n} {name} 3 1 4 2 37 11 8")
+        self.assertEqual(r67.compare(records, costs, window)["solved"], 4*len(window))
+        for bad in [window[:-1], window + window[:1], [window[0]+"0", *window[1:]]]:
+            with self.assertRaises(ValueError):
+                r67.compare(records, costs, bad)
+        with self.assertRaises(ValueError):
+            r67.compare(records[:-1], costs, window)

@@ -2,7 +2,7 @@ package com.uroboros.will.forge
 
 /** Только синтетические программы из языка StringExamples. Подбор вопроса
  * не получает эталон, прежний ответ контроля или ожидаемую правку. */
-private fun ask(
+internal fun ask(
     programs: List<String>, rows: List<StringExamples.Case>, reserved: Set<String>,
     probes: Sequence<String>, budget: Int = ForgeCore.Profile.MOBILE.budget
 ): Pair<String?, Int> {
