@@ -7,7 +7,8 @@ from construction.research.double116 import confirm
 from construction.research.guard113 import origins
 from construction.research.observe108 import BATCH, observe
 from construction.research.rebuild109 import neighbours
-from construction.research.record120 import Helper, Mark, assign, external, legacy, predict, prefer_external, records
+from construction.research.record120 import (Helper, Mark, assign, external, legacy, predict,
+                                               prefer_external, records)
 from construction.research.recovery97 import varying
 
 
@@ -153,19 +154,26 @@ def main(folder, sample, probes):
             if name == "lean":
                 if not protected["save.rank"] <= got:
                     raise ValueError("Экономия потеряла защищённое значение")
-                if records(plan):
-                    for pos, i in sorted(got):
-                        origins((seed, case.key, i, pos), case.rows[i][pos], counters["origin"])
+                for pos, i in sorted(got):
+                    origins((seed, case.key, i, pos), case.rows[i][pos], counters["origin"])
         if not protected["held"] <= protected["r117"]:
             raise ValueError("Не воспроизведено R117")
     total = defaultdict(Counter)
-    print("seed hard", *(k for k in designs[0][4]))
+    names = tuple(designs[0][4]) if designs else ()
+    print("seed hard", *names)
     for seed, panel in summary.items():
         for name, counts in panel.items():
             total[name].update(counts)
-        print(seed, panel["scope"]["hard"], *(panel[k]["one"] for k in designs[0][4]))
+        print(seed, panel["scope"]["hard"], *(panel[k]["one"] for k in names))
     for name, counts in total.items():
         print(name, dict(sorted(counts.items())))
+    # Пять отдельных контролей R100. Только штатная проверка clean имеет
+    # независимый источник, заданный условиями контрольного опыта.
+    origin = total["origin"]
+    for verdict, count in (("blocked", origin["shared.blocked"]), ("match", origin["clean.same"]),
+                           ("invalid", origin["transit.changed"]), ("open", total["lean"]["missing"]),
+                           ("conflict", origin["separate.conflict"])):
+        print("gate", verdict, count)
 
 
 if __name__ == "__main__":

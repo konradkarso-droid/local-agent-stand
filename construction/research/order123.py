@@ -3,7 +3,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from construction.research.record120 import Helper, Mark, records
-from construction.research.replay121 import design, jobs, observe, replay
+from construction.research.observe108 import observe
+from construction.research.replay121 import design, jobs, replay
 
 
 def unpack(designs, measured, reverse):
@@ -53,6 +54,43 @@ def compare(folder, first, second):
                 cost_changed=sum(x[k][3] != y[k][3] for k in x))
 
 
+def boundaries(folder, file):
+    """Только диагностика R94. Замеры заведомо за пределами бюджета выбора."""
+    from construction.research.catalog119 import forecasts, report, tasks
+    from construction.research.double116 import choose
+    from construction.research.paired117 import safe
+
+    with Path(file).open(encoding="utf-8") as stream:
+        for seed, case, paths, groups in tasks(folder, "check"):
+            for pos, ids in groups:
+                info = report(stream, seed, case, paths, pos, ids)
+                xs = sorted({x + shift for _, _, x, _ in info.pairs if type(x) is int
+                             for shift in (-1, 0, 1) if -2**31 <= x + shift < 2**31})
+                if not xs:
+                    continue
+                actual = observe((paths[i], x) for i in ids for x in xs)
+                columns = []
+                for x in xs:
+                    values = tuple(actual[paths[i], x] for i in ids)
+                    if values != tuple(forecasts((paths[i],), (x,))[0][0] for i in ids):
+                        raise ValueError("Граница не подтверждена")
+                    columns.append((x, values))
+                probes = tuple(dict.fromkeys((*case.tests, *info.regions, *xs)))
+                table = forecasts(paths, probes)
+                picks = choose(case.rows, table, ids, pos, True)
+                selected = tuple(probes[k] for k in picks)
+                readings = observe((paths[i], x) for i in ids for x in selected)
+                expected = forecasts(paths, selected)
+                for i in ids:
+                    if tuple(readings[paths[i], x] for x in selected) != expected[i]:
+                        raise ValueError("Различающая пара не подтверждена")
+                solved = safe(ids, case.rows, pos, expected)
+                print(seed, case.key, ids, columns, selected, sorted(solved))
+        if next(stream, None) is not None:
+            raise ValueError("Лишний прогноз")
+
+
 if __name__ == "__main__":
     import sys
     print(compare(*sys.argv[1:]))
+    boundaries(*sys.argv[1:3])
