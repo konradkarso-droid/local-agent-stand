@@ -6,7 +6,7 @@ from pathlib import Path
 
 from construction.research.catalog119 import groups, report
 from construction.research.joint125 import (Symbol, conflicts, cost, encode, extend, inner,
-                                               options, protected, symbols)
+                                               options, protected, recover, symbols)
 from construction.research.loss124 import catalog
 from construction.research.observe108 import observe
 from construction.research.origin128 import audit
@@ -149,6 +149,19 @@ def replay(design, measured, counters):
                 if trial(rows, ids, k, table, i, readings, stats):
                     got.add((k, i))
                 if name == "compact":
+                    actual_row = case.rows[i]
+                    masked = tuple(None if p in masks[k] else v for p, v in enumerate(actual_row))
+                    observed = dict(zip(pair, readings, strict=True))
+                    args = case.rows, masked, masks, plan, column
+                    if recover(*args, {}.__getitem__) != ("open", None):
+                        raise ValueError("Нет ограничения на общую ошибку")
+                    state, pair_value = recover(*args, observed.get, max_errors=1)
+                    if state == "one":
+                        if pair_value != tuple(actual_row[p] for p in masks[k]):
+                            raise ValueError("Ошибка восстановления самой пары")
+                        stats["decoded"] += 1
+                    if (state == "one") != ((k, i) in got):
+                        raise ValueError("Разные ответы при восстановлении с маской и по рангам")
                     audit((seed, case.key, k, i), rows, ids, k, table, i, counters["origin"])
         if name == "joint":
             before_compact = got

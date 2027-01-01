@@ -124,3 +124,36 @@ def options(source, values, positions, edges):
         result = compact(q, values, edges)
         if result is not None:
             yield result
+
+
+def recover(rows, masked, masks, plan, column, read, *, max_errors=2):
+    """Два None вместо пропавших значений. Никакого номера верного варианта.
+    Каталог, остальные значения и схема чтения считаются исправными.
+    По умолчанию оба показания могут быть неверны одновременно."""
+    from construction.research.double116 import confirm
+
+    if type(max_errors) is not int or max_errors not in (1, 2):
+        raise ValueError("Нужна граница числа ошибок")
+    missing = tuple(p for p, v in enumerate(masked) if v is None)
+    if len(missing) != 2 or missing not in masks:
+        return "open", None
+    if not rows or any(len(row) != len(masked) or None in row for row in rows):
+        return "conflict", None
+    ids = tuple(i for i, row in enumerate(rows)
+                if all(v is None or v == row[p] for p, v in enumerate(masked)))
+    if not ids:
+        return "conflict", None
+    goals = tuple((tuple(row[p] for p in missing),) for row in rows)
+    if len({goals[i][0] for i in ids}) == 1:
+        return "one", goals[ids[0]][0]
+    # При двух ошибках одинаковую пару показаний можно получить
+    # от любого из оставшихся вариантов. Чтения здесь бесполезны.
+    if max_errors == 2:
+        return "open", None
+    pair = plan.get((masks.index(missing), ids), ())
+    if len(pair) != 2 or pair[0] == pair[1]:
+        return "open", None
+    table = tuple(zip(*map(column, pair), strict=True))
+    if len(table) != len(rows):
+        raise ValueError("Неполная таблица")
+    return confirm(goals, table, ids, 0, (0, 1), tuple(map(read, pair)), True)

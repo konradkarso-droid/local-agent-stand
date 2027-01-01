@@ -3,7 +3,7 @@ import unittest
 
 from construction.research.double116 import confirm
 from construction.research.joint125 import (Symbol, compact, conflicts, cost, extend,
-                                              options, protected, symbols)
+                                              options, protected, recover, symbols)
 from construction.research.loss124 import panel, project
 from construction.research.origin128 import counterexample
 
@@ -68,6 +68,31 @@ class TwoMissing(unittest.TestCase):
         self.assertEqual(1, len(list(symbols("trace", values, (0, 1), 2, 4))))
         q = Symbol("trace", (0,), ((1,), (3,)))
         self.assertIsNone(compact(q, values, {(0, 1)}))
+
+    def test_decode_without_world_number_and_without_arithmetic(self):
+        rows = (("left", "start", "yes"), ("right", "stop", "yes"))
+        masks = ((0, 1),)
+        plan = {(0, (0, 1)): ("action", "result")}
+        readings = {"action": 2, "result": 0}
+        predictions = {"action": (2, 1), "result": (0, 1)}
+        args = rows, (None, None, "yes"), masks, plan, predictions.__getitem__
+        self.assertEqual(("open", None), recover(*args, self.fail))
+        self.assertEqual(("one", ("left", "start")), recover(*args, readings.get, max_errors=1))
+        readings["result"] = 1
+        self.assertEqual(("conflict", None), recover(*args, readings.get, max_errors=1))
+        readings.pop("result")
+        self.assertEqual(("open", None), recover(*args, readings.get, max_errors=1))
+        readings.update(action=1, result=1)
+        self.assertEqual(("one", ("right", "stop")), recover(*args, readings.get, max_errors=1))
+        self.assertEqual(("open", None), recover(*args, self.fail))
+        self.assertEqual(("conflict", None), recover(rows, (None, None, "no"), *args[2:], self.fail))
+
+    def test_survivors_alone_can_determine_the_pair(self):
+        rows = ((1, 2, 3), (2, 3, 5))
+        args = rows, (None, None, 5), ((0, 1),), {}, self.fail, self.fail
+        self.assertEqual(("one", (2, 3)), recover(*args))
+        with self.assertRaises(ValueError):
+            recover(*args, max_errors=True)
 
     def test_transfer_is_explicit(self):
         self.assertIn("BridgePart128", panel(128))
