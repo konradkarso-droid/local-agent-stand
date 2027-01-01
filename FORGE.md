@@ -170,7 +170,7 @@ python3 "$stand/start.py" --forge
 [plan]: https://github.com/konradkarso-droid/agent-mobile/blob/83080fbd627b02c29d6a8a62274ad0e32ac2ccc0/PLAN.md#связка-на-пк-d01
 [mobile]: https://github.com/konradkarso-droid/agent-mobile/tree/83080fbd627b02c29d6a8a62274ad0e32ac2ccc0
 [tools]: https://github.com/konradkarso-droid/agent-mobile/tree/11e78231774be0471c3d6cb3261f4110f1198052
-[sandbox]: https://github.com/konradkarso-droid/Sandbox/tree/1b741642c2aea5a02e33148379a8ddc12a362c83
+[sandbox]: https://github.com/konradkarso-droid/Sandbox/tree/6962a28a2d698b0594d946f7b90ed0e5925dc3e5
 
 ## Вернуться к калькулятору по номеру заказа
 
