@@ -29,9 +29,33 @@ def source():
         listOf(lo + 3, hi - 3, 1), listOf(-101, 27, -2),
         listOf(1234, -1234, 101), listOf(0, 1 shl 28, -78, hi))
 """
-    # Берём проверяющий код без изменений. Создаётся отдельный файл во временной папке.
-    return (template[:begin] + "    val books = listOf(\n" + ",\n".join(books) +
-            "\n    )\n" + inputs + template[end:])
+    # Сначала выполняются все прежние проверки. Причину остановки пишем
+    # отдельно, чтобы основной журнал оставался в формате compare79.
+    marker = '                    println("case $id '
+    report = """                    if (result.decision == ForgeCore.Decision.BUDGET ||
+                        result.decision == ForgeCore.Decision.AMBIGUOUS && question == null) {
+                        val trial = result.composition
+                        val phase = when {
+                            result.decision == ForgeCore.Decision.AMBIGUOUS -> "noQuestion"
+                            trial == null && result.meeting.trial.probes > 0 -> "simpleQuestion"
+                            trial == null -> "simple"
+                            trial.review?.tooMany == true -> "endings"
+                            trial.selection.nodes < 1 + pool.size + pool.size * pool.size -> "pairs"
+                            trial.probes > 0 -> "question"
+                            else -> "continuation"
+                        }
+                        val observed = held.filterNot { it in xs }.any { t ->
+                            options.map { run(it, t) }.distinct().size > 1
+                        }
+                        System.err.println("phase $id $phase $observed")
+                    }
+"""
+    if template.count(marker) != 1:
+        raise ValueError("Изменился формат R79")
+    panel = (template[:begin] + "    val books = listOf(\n" + ",\n".join(books) +
+            "\n    )\n" + inputs + template[end:].replace(marker, report + marker))
+    # В одном модуле компилируется также исходная серия Reserve79.
+    return panel.replace("Part79", "PanelPart82")
 
 
 def compare(old, new):

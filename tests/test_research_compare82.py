@@ -32,6 +32,6 @@ class AgreementTests(unittest.TestCase):
     def test_same_reference_code_with_new_inputs(self):
         text = source()
         self.assertEqual(text, source())
-        self.assertEqual(24, text.count("        listOf(Part79("))
+        self.assertEqual(24, text.count("        listOf(PanelPart82("))
         self.assertIn("options.map { run(it, question) }.distinct().size > 1", text)
         self.assertIn("1 shl 28", text)
