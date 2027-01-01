@@ -27,10 +27,19 @@ def details(lines, count):
 def verify(previous, current):
     before, old = previous
     after, new = current
+    if before.keys() != after.keys():
+        raise ValueError("Разные задания")
+    missing = sum(before[k][0] != "BUDGET" and after[k][0] == "BUDGET" for k in before)
+    questions = [key for key, (kind, _) in old.items() if kind == "ask"]
+    lost = sum(key not in new for key in questions)
+    different = sum(old[key] != new.get(key) for key in questions)
+    if missing or different:
+        raise ValueError(f"Утрачено завершённых проверок {missing}, "
+                         f"утрачено вопросов {lost}, изменено вместе с утраченными {different}")
     changes = compare(before, after)
     for key, value in old.items():
         if new.get(key) != value:
-            raise ValueError(f"Изменён вопрос, черновик или число сравнений у {key}")
+            raise ValueError(f"Изменён черновик или число сравнений у {key}")
     return dict(changes), Counter(kind for kind, _ in new.values())
 
 
