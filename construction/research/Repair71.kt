@@ -3,7 +3,7 @@ package com.uroboros.will.forge
 private typealias Row = StringExamples.Case
 private const val HEAD = "fun transform(x: String): String = x"
 
-private fun replay(label: String, alphabets: List<String>) {
+private fun replay(label: String, alphabets: List<String>, apply: (String) -> (String) -> String) {
     var wrong = 0
     var rescued = 0
     var held = 0
@@ -52,7 +52,7 @@ private fun replay(label: String, alphabets: List<String>) {
             val rows = open + Row(q, answer)
             val chosen = StringExamples.review(code, rows, reserved)
             check(!chosen.disputed && chosen.choices == 1 && chosen.question == null)
-            val op = checkNotNull(StringExamples.parse(checkNotNull(chosen.draft)))
+            val op = apply(checkNotNull(chosen.draft))
             if (target == 0) {
                 check(chosen.draft == StringExamples.archivedRepair(code, rows))
                 direct++
@@ -80,8 +80,10 @@ private fun replay(label: String, alphabets: List<String>) {
     println("$label cases=$calls earlyWrong=$wrong retained=$direct restored=$rescued held=$held moved=$displaced")
 }
 
-fun main() {
+fun main() = replay71 { checkNotNull(StringExamples.parse(it)) }
+
+internal fun replay71(apply: (String) -> (String) -> String) {
     replay("R70", listOf("щлпкд", "bhdmz", "сөюғэ", "ŋøłþe", "шtжfк", "wгdчe",
-        "жзябё", "trixp", "кюёуа", "žбчèн", "юapкu", "тåдnы"))
-    replay("other", listOf("гяхшз", "nclab", "камыр", "aкöдс", "яøeхч", "βγδεα"))
+        "жзябё", "trixp", "кюёуа", "žбчèн", "юapкu", "тåдnы"), apply)
+    replay("other", listOf("гяхшз", "nclab", "камыр", "aкöдс", "яøeхч", "βγδεα"), apply)
 }

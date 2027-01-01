@@ -1,6 +1,8 @@
 package com.uroboros.will.forge
 
-fun main() {
+fun main() = replay72 { checkNotNull(StringExamples.parse(it)) }
+
+internal fun replay72(apply: (String) -> (String) -> String) {
     val begin = "fun transform(x: String): String = x"
     val one = ".lowercase().replace('А', 'е')"
     val two = """.lowercase().replace("аб", "ее")"""
@@ -23,7 +25,7 @@ fun main() {
                     if (it == 'а' || both && it == 'б') 'е' else it
                 }.joinToString("")
                 val fixed = StringExamples.repair(code, open + StringExamples.Case(q, goal(q)))
-                val op = checkNotNull(StringExamples.parse(checkNotNull(fixed)))
+                val op = apply(checkNotNull(fixed))
                 check(op("ББ!") == goal("ББ!"))
                 resolved++
             }
