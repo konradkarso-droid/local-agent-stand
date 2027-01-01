@@ -240,17 +240,51 @@ internal class Formula private constructor(val id: String, val root: Term, val s
         // числового вопроса даже при подтверждении спорной строки.
         // Вне полного разделения не меняем выбор R61.
         fun resolveAll(current: List<Int>, matches: List<Formula>): List<Int> {
-            val pair = Joined.questions(current.size)
-            val choices = sequence {
-                yield(current)
-                yieldAll(pair)
-                for (row in pair) yieldAll(neighbours(row, -1))
-                for (k in 1..5) for (a in pair.indices) {
-                    val x = pair[a].zip(pair[1 - a]) { u, v -> u + k * v }
-                    if (x.all { it in 1..100 }) yield(x)
-                }
-            }
+            val choices = sequenceOf(current) + extendedQuestions(current.size)
             return choices.distinct().firstOrNull { separatesAll(matches, it) } ?: current
+        }
+
+        private fun extendedQuestions(n: Int) = sequence {
+            val pair = Joined.questions(n)
+            yieldAll(pair)
+            for (row in pair) yieldAll(neighbours(row, -1))
+            for (k in 1..5) for (a in pair.indices) {
+                val x = pair[a].zip(pair[1 - a]) { u, v -> u + k * v }
+                if (x.all { it in 1..100 }) yield(x)
+            }
+        }
+
+        private fun smallQuestions(n: Int) = buildList<List<Int>> {
+            fun permutations(prefix: List<Int>, tail: List<Int>) {
+                if (tail.isEmpty()) add(prefix)
+                for (value in tail) permutations(prefix + value, tail - value)
+            }
+            permutations(emptyList(), listOf(2, 3, 5, 7).take(n))
+        }
+
+        // R64–67. Один новый вопрос должен разделить все живые правила,
+        // включая исходное. Из прежнего контроля известны только занятые входы.
+        fun freshQuestion(matches: List<Formula>, n: Int, occupied: Set<List<Int>>): List<Int>? {
+            require(matches.size > 1)
+            val small = smallQuestions(n)
+            val first = (small.asSequence() + extendedQuestions(n)).distinct().firstOrNull {
+                it !in occupied && separatesAll(matches, it)
+            } ?: return null
+            val limit = first.max()
+            if (limit <= 7) return first
+            // Меньшие входы иногда требуют большего ответа. Сравниваем
+            // по каждому правилу, пока ни один из ответов владельца не известен.
+            val bounds = matches.map { kotlin.math.abs(it.value(first)) }
+            val extra = small.asSequence().flatMap { neighbours(it, -1) } +
+                small.asSequence().map { row -> row.map { 2 * it + 1 } }
+            return extra.distinct().firstOrNull { x ->
+                if (x in occupied || x.max() > limit) return@firstOrNull false
+                val seen = hashSetOf<Int>()
+                matches.indices.all { i ->
+                    val y = matches[i].value(x)
+                    seen.add(y) && kotlin.math.abs(y) <= bounds[i]
+                }
+            } ?: first
         }
 
         // R58–59. Сохраняем срок каждой цели, которая раньше закрывалась
@@ -289,11 +323,7 @@ internal class Formula private constructor(val id: String, val root: Term, val s
                 return scores.filter { it.second == best }.map { it.first }
             }
             val probes = (0 until (1 shl n)).map { bits -> List(n) { (bits shr it) and 1 } }.toMutableList()
-            fun permutations(prefix: List<Int>, tail: List<Int>) {
-                if (tail.isEmpty()) probes.add(prefix)
-                for (value in tail) permutations(prefix + value, tail - value)
-            }
-            permutations(emptyList(), listOf(2, 3, 5, 7).take(n))
+            probes.addAll(smallQuestions(n))
             val scored = probes.map { x ->
                 val sizes = matches.groupingBy { it.value(x) }.eachCount().values
                 Triple(x, sizes.max(), sizes.sumOf { it * it })

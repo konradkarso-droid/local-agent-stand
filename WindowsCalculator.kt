@@ -16,11 +16,18 @@ private fun Discount.corners(open: List<Example>): List<List<Int>> {
 }
 
 /** Hidden answers never go to the rule search, the worker, or the receipt. */
-internal class ControlMismatch : Exception()
+internal class ControlMismatch(val offer: OpenExamples? = null) : Exception()
+
+// Одноразовое предложение для следующей реплики в этом окне.
+// Здесь нет прежнего заказа, разрешения, выбранного правила или ответов контроля.
+internal class OpenExamples(
+    val labels: List<String>, val rows: List<Example>, val retired: Set<List<Int>>
+)
 
 internal class CalculatorOrder(
     labels: List<String>, val formula: Formula, examples: List<Example>,
-    controls: List<Example>, val parent: String? = null
+    controls: List<Example>, val parent: String? = null,
+    private val retired: Set<List<Int>> = emptySet()
 ) : WindowOrder<VerifiedCalculation> {
     // Снимок согласованного плана нельзя менять между проверкой и сохранением.
     private fun snapshot(items: List<Example>) = java.util.List.copyOf(
@@ -39,12 +46,13 @@ internal class CalculatorOrder(
         require(Formula.all(labels.size, formula.repeated).any { it.root === formula.root && it.id == formula.id })
         require(examples.isNotEmpty() && controls.isNotEmpty() && rows.size <= 16)
         require(rows.all { it.inputs.size == labels.size && it.inputs.all { n -> n in -100..100 } })
+        require(rows.none { it.inputs in retired })
         require(rows.distinctBy { it.inputs }.size == rows.size)
         formula.discount?.let { require(this.controls.map { it.inputs } == it.corners(this.examples)) }
     }
 
     fun experiment(original: Formula?) = FormulaExperiment.run(formula, labels, examples, original) { candidate ->
-        rows.any { it.inputs == candidate }
+        candidate in retired || rows.any { it.inputs == candidate }
     }
 
     override fun wire(): String {
@@ -59,7 +67,16 @@ internal class CalculatorOrder(
             compiled
         }
         check(reply == predictions.joinToString(" ", "${formula.protocol} "))
-        if (rows.any { !formula.agrees(it) }) throw ControlMismatch()
+        if (examples.any { !formula.agrees(it) }) throw ControlMismatch()
+        if (controls.any { !formula.agrees(it) }) {
+            val canExpand = parent == null && retired.isEmpty() && formula.discount == null &&
+                !formula.repeated && examples.size < 15 && Formula.all(labels.size, true).any { rule ->
+                    rule.repeated && examples.all(rule::agrees)
+                }
+            val offer = if (canExpand) OpenExamples(labels, examples,
+                java.util.Set.copyOf(controls.map { it.inputs })) else null
+            throw ControlMismatch(offer)
+        }
         return VerifiedCalculation(labels, formula, examples, count, parent)
     }
 }
@@ -76,6 +93,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
     private var names = emptyList<String>()
     private var discount: Discount? = null
     private var expanded = false
+    private var retired = emptySet<List<Int>>()
     private var alternatives = emptyList<Formula>()
     private var missing: DiscountTerms? = null
     private var thresholdChoices: DiscountChoices? = null
@@ -127,6 +145,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         phase = Phase.IDLE
         names = emptyList()
         expanded = false
+        retired = emptySet()
         alternatives = emptyList()
         discount = null
         missing = null
@@ -148,8 +167,16 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         return Reply(message)
     }
 
-    fun receive(text: String): Reply? {
+    fun receive(text: String, offer: OpenExamples? = null): Reply? {
         if (!active) {
+            if (offer != null && text.equals("Новый заказ с повтором", ignoreCase = true)) {
+                clear()
+                names = offer.labels
+                examples.addAll(offer.rows)
+                retired = offer.retired
+                expanded = true
+                return search()
+            }
             if (direction(text) != "program") return null
             phase = Phase.NAMES
             expanded = Regex("""(?iu)\b(?:с повтором|используй дважды|одну величину дважды)\b""").containsMatchIn(text)
@@ -238,7 +265,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
             if (text.lowercase() != "подтверждаю" || clock() - planned >= TimeUnit.MINUTES.toNanos(5))
                 return stop("План снят. Расчёт не запускал.")
             val original = source
-            val order = CalculatorOrder(names, checkNotNull(selected), examples.toList(), controls.toList(), original?.revision)
+            val order = CalculatorOrder(names, checkNotNull(selected), examples.toList(), controls.toList(), original?.revision, retired)
             val before = original?.let { ConfirmedOrder.fromDialog(Reproduce(it, checkNotNull(failure))) }
             clear()
             return Reply(if (before == null) "Проверяю формулу и контроль в Песочнице…"
@@ -323,6 +350,7 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         }
         val row = Example.parse(text, names.size)
             ?: return Reply("Нужны ${names.size} целых входа от −100 до 100, знак = и целый ответ.")
+        if (row.inputs in retired) return Reply("Эти входы были в прошлом контроле. Дай новые входы.")
         if ((examples + controls).any { it.inputs == row.inputs })
             return Reply("Такие входы уже были. Дай другой пример или отмени заказ.")
         rows.add(row)
@@ -395,6 +423,8 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         val replacement = text.toIntOrNull()?.let { old.copy(expected = it) }
             ?: Example.parse(text, names.size)
             ?: return Reply("Нужен целый ответ или «Назад».")
+        if (replacement.inputs in retired)
+            return Reply("Эти входы были в прошлом контроле. Дай новые входы или напиши «Назад».")
         if (replacement == old) return Reply("Этот ответ уже записан. Введи другой или напиши «Назад».")
         if (!initial && replacement.inputs != old.inputs)
             return Reply("В этом уточнении можно изменить только ответ. Входы — ${old.inputs.joinToString(" ")}.")
@@ -453,6 +483,9 @@ internal class CalculatorDialogue(private val clock: () -> Long = System::nanoTi
         if (candidates.size > 1) {
             if (examples.size >= openLimit) return stop("Осталось несколько формул. Не могу выбрать без новой подсказки.")
             question = when {
+                retired.isNotEmpty() -> Formula.freshQuestion(candidates, names.size, retired + examples.map { it.inputs })
+                    ?: return stop("Не нашёл одного нового вопроса, который различает все формулы. " +
+                        "Расчёт не запускал. Начни новый заказ с другими примерами.")
                 accepted -> Formula.afterConfirmation(checkNotNull(state.previous).rules, candidates, names.size)
                 alternatives.isNotEmpty() -> {
                     val current = Formula.clarify(candidates, names.size, alternatives)
