@@ -7,11 +7,11 @@ import random
 from construction.research.compare79 import details, verify
 
 
-def source():
+def source(seed=82):
     template = Path(__file__).with_name("Reserve79.kt").read_text(encoding="utf-8")
     begin = template.index("    val books = ")
     end = template.index("    val held = ", begin)
-    rng = random.Random(82)
+    rng = random.Random(seed)
     books = []
     factors = [-999, -511, -87, -32, -19, -11, -7, -3, -1, 0, 1, 2, 5, 6, 12, 73, 255, 512, 997]
     for i in range(24):
