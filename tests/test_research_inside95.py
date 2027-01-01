@@ -1,6 +1,7 @@
 import unittest
 
 from construction.research.inside95 import observe, rollback, summarize
+from construction.research.transfer96 import score
 
 
 class Inside95(unittest.TestCase):
@@ -27,3 +28,10 @@ class Inside95(unittest.TestCase):
         self.assertEqual(1, report["split"])
         self.assertEqual(0, report["single"])
         self.assertEqual(2, report["undo"])
+
+    def test_transfer_requires_each_task_once(self):
+        rows = [f"inside 0/{i}/0/0 different 1,2,3,4 1,2,9,4" for i in range(113)]
+        self.assertEqual(113, score(rows)[1]["single"])
+        for bad in (rows[:-1], [*rows[:-1], rows[0]], [*rows[:-1], rows[-1].replace("/0/0 ", "/1/0 ")]):
+            with self.assertRaises(ValueError):
+                score(bad)

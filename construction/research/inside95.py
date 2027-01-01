@@ -51,6 +51,7 @@ def observe(traces):
     result = Counter(total=1)
     for offset, name in enumerate(("first", "second", "beforeClamp")):
         result[name] += any(len(g) > 1 for g in positions[offset::4])
+        result[name + ".single"] += any(len(g) == len(traces) for g in positions[offset::4])
     # Исход R94 и реальный ответ недоступны выбору.
     def worst(group):
         return max(mask.bit_count() for mask in group.values())
