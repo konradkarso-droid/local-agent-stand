@@ -10,11 +10,12 @@ from construction.research.recovery97 import columns, varying
 from construction.research.transfer119 import generate
 
 FRESH = (128, 129, 130)
+MORE = tuple(range(131, 137))
 FRESH_COUNTS = (109, 156, 139)
 
 
 def panel(seed):
-    if seed not in FRESH:
+    if seed not in FRESH + MORE:
         raise ValueError("Незаявленная панель")
     old, marker, end = source(127).partition("    val lo = Int.MIN_VALUE")
     start, _, tail = source(seed).partition(marker)
