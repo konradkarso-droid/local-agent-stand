@@ -54,6 +54,27 @@ class WatchSession(unittest.TestCase):
                                       old_match=37024, old_miss=37024, old_abstain=7872,
                                       new_match=39834, new_miss=39834, new_abstain=2252))
 
+    def test_cost_of_waiting_after_an_interruption(self):
+        source = self.current_sandbox()
+        probe = Path(__file__).resolve().with_name("watch_delay.py")
+        report = json.loads(subprocess.check_output([sys.executable, "-B", "-S", probe], timeout=60,
+                                                    env={**os.environ, "PYTHONPATH": str(source)}))
+        # По парам совпадают все сведения, доступные до первого завершения.
+        cases = {"control": (24, 0, 0, 0, 0, 0),
+                 "steady": (60, 156, 60, 0, 0, 0), "sudden": (60, 156, 0, 60, 0, 0),
+                 "return": (60, 156, 60, 0, 60, 0), "change": (60, 156, 0, 60, 0, 60),
+                 "all": (16384, 0, 1196, 1196, 268, 268)}
+        self.assertEqual(set(report), set(cases))
+        for case, expected in cases.items():
+            with self.subTest(case=case):
+                stats = report[case]
+                keys = ("rows", "neighbor", "wait_match", "wait_miss", "cautious_match", "cautious_miss")
+                self.assertEqual(tuple(stats.get(k, 0) for k in keys), expected)
+                self.assertEqual(sum(stats.get(k, 0) for k in ("match", "miss", "abstain")),
+                                 expected[0] * (1 if case == "all" else 4))
+        self.assertEqual(report["all"]["wait_delta"], [1196, 0, -2392])
+        self.assertEqual(report["all"]["cautious_delta"], [268, 0, -536])
+
     def test_shared_forecast_during_warmup(self):
         source = self.current_sandbox()
         probe = Path(__file__).resolve().with_name("watch_warmup.py")
