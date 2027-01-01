@@ -30,8 +30,81 @@ class WatchSession(unittest.TestCase):
         source = self.current_sandbox()
         # Установленная проверка не требует Wasmtime, сети и модели.
         subprocess.run([sys.executable, "-B", "-S", "-m", "unittest",
-                        "tests.test_portable.WatchPortableTest.test_missed_release_is_local_to_one_verified_request"],
+                        "tests.test_portable.WatchPortableTest.test_missed_release_is_local_to_one_verified_request",
+                        "tests.test_portable.WatchPortableTest.test_only_this_attempt_can_set_the_observed_outcome"],
                        cwd=source, check=True, timeout=15)
+
+    @unittest.skipUnless(sys.platform == "linux" and find_spec("wasmtime"), "нужны Linux и Wasmtime")
+    def test_paired_watch_attempts_with_stand_patches(self):
+        source = self.current_sandbox()
+        subprocess.run([sys.executable, "-B", "-m", "unittest", "tests.test_watch_attempts"],
+                       cwd=source, check=True, timeout=90)
+
+    @unittest.skipUnless(sys.platform == "linux" and find_spec("wasmtime"), "нужны Linux и Wasmtime")
+    def test_delayed_observation_preserves_the_receivers_decision(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from itertools import product
+        from threading import Event
+
+        source = self.current_sandbox()
+        from experiments import watch_attempts as lab
+        self.assertEqual(Path(lab.__file__).resolve(), source / "experiments" / "watch_attempts.py")
+
+        for index, stage, mode in product(range(2), ("APPROVED", "CHECKED", "CHANGED"),
+                                          ("before", "after", "silent", "interrupted")):
+            with self.subTest(index=index, stage=stage, mode=mode), tempfile.TemporaryDirectory() as work:
+                control, _, _ = lab.sample(Path(work))
+                job, proposals, begin = lab.sample(Path(work))
+                job.watch = begin(True)
+                proposal = proposals[index]
+                number = proposal.request
+                if stage != "APPROVED":
+                    for case in (control, job):
+                        name = case.approve(number)["name"]
+                        if stage == "CHANGED":
+                            (case.root / "outbox" / name).write_bytes(lab.PAYLOADS[1 - index])
+
+                def act(case):
+                    if stage == "APPROVED":
+                        return case.approve(number)
+                    try:
+                        return case.download(number)
+                    except ValueError as exc:
+                        return str(exc)
+
+                expected = act(control)
+                if stage == "CHANGED":
+                    self.assertEqual(expected, "выданный файл изменился")
+                elif stage == "CHECKED":
+                    self.assertEqual(expected, ("result.txt", lab.PAYLOADS[index]))
+                reached, resume = Event(), Event()
+                record = job.watch.release
+
+                def delayed(*args):
+                    if mode in ("after", "interrupted"):
+                        record(*args)
+                    reached.set()
+                    resume.wait(10)
+                    if mode == "before":
+                        record(*args)
+                    if mode == "interrupted":
+                        raise RuntimeError("прерванная запись наблюдения")
+
+                with patch.object(job.watch, "release", delayed), ThreadPoolExecutor(max_workers=1) as pool:
+                    response = pool.submit(act, job)
+                    try:
+                        self.assertTrue(reached.wait(10))
+                        self.assertFalse(response.done())
+                        report = job.watch.release_report(job.id, number, proposal.journal, True)
+                        self.assertEqual(report["stage"], "UNKNOWN")
+                    finally:
+                        resume.set()
+                    self.assertEqual(response.result(timeout=10), expected)
+                item = job.info()["requests"][index]
+                self.assertTrue(item["published"])
+                self.assertEqual(item["watch"]["stage"], stage if mode in ("before", "after") else "UNKNOWN")
+                if stage == "APPROVED":
+                    self.assertEqual(job.download(number), control.download(number))
 
     def test_prepare_preserves_patches_and_local_edits(self):
         self.current_sandbox()
@@ -89,8 +162,8 @@ class WatchSession(unittest.TestCase):
                 self.assertEqual(first.download(1), ("result.txt", data))
 
     def test_known_prior_installations_are_not_replaced(self):
-        for revision in (start.MISSED_REVISION, start.DISPLAY_REVISION, start.SESSION_REVISION,
-                         start.INBOUND_REVISION, start.LEGACY_REVISION):
+        for revision in (start.ORDER_REVISION, start.MISSED_REVISION, start.DISPLAY_REVISION,
+                         start.SESSION_REVISION, start.INBOUND_REVISION, start.LEGACY_REVISION):
             with (
                 self.subTest(revision=revision), tempfile.TemporaryDirectory() as work,
                 patch.object(start, "CHECKOUT", Path(work)), patch("sys.stderr", io.StringIO()) as err,
@@ -99,6 +172,8 @@ class WatchSession(unittest.TestCase):
                 git.side_effect = lambda _, cmd, *args, **kw: revision if cmd == "rev-parse" else ""
                 self.assertEqual(start.prepare(install=False), Path(work) / "prostranstvo")
                 self.assertIn("отдельной папке", err.getvalue())
+                if revision == start.ORDER_REVISION:
+                    self.assertIn("прошлой попытки", err.getvalue())
                 if revision == start.MISSED_REVISION:
                     self.assertIn("запоздалый ответ", err.getvalue())
                 if revision == start.DISPLAY_REVISION:
