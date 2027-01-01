@@ -85,7 +85,6 @@ def answer(rows, ids, pos):
 
 def verify(rows, forecast, ids, pos, read, mode, *, finish=False, limit=None):
     """read даёт одно показание. Выбор входа не видит отложенного ответа."""
-    from code_gap_map import split
 
     if mode not in ("none", "first", "select", "all"):
         raise ValueError(mode)
@@ -99,6 +98,7 @@ def verify(rows, forecast, ids, pos, read, mode, *, finish=False, limit=None):
             break
         pick = available[0]
         if mode == "select":
+            from code_gap_map import split
             profiles, _, _ = split(ids, {i: forecast[i] for i in ids}, available)
             def value(j):
                 relevant = sum(rows[a][pos] != rows[b][pos] for a, b in profiles[j])

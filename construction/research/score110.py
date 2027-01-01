@@ -4,13 +4,14 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from construction.research.bridge107 import SEEDS
+from construction.research.double116 import experiment
 from construction.research.monitor100 import missing
 from construction.research.guard113 import limited, origins, removed, reverse_check, thin_books
 from construction.research.observe108 import BATCH, observe
 from construction.research.rebuild109 import cases, neighbours, rebuild, verify
 from construction.research.recovery97 import columns, questions, varying
 
-COUNTS = (98, 54, 111, 126, 163, 131, 94, 118, 90, 141)
+COUNTS = (98, 54, 111, 126, 163, 131, 94, 118, 90, 141, 133)
 
 
 def reserve(rows, forecasts):
@@ -86,6 +87,7 @@ def examine(case, measured, stats):
             # возможных на том же входе. Никаких остальных ответов не даём.
             for k, actual in enumerate(measured[i]):
                 reverse_check(rows, forecast, ids, pos, k, actual, truth, stats["reverse"])
+            experiment(rows, forecast, ids, pos, measured[i], truth, stats)
             removed(books, paths[i], pos, masked, measured[i].__getitem__, truth, stats["thin"])
             for name, bit in (("short", None), ("combined", saved)):
                 (state, value), cost = limited(rows, forecast, ids, pos, measured[i].__getitem__,
@@ -154,7 +156,10 @@ def main():
         report = execute(folder / f"{seed}.log", count)
         print(seed, dict(report["scope"]), dict(report["execution"]), flush=True)
         for name, result in report.items():
-            totals["old" if seed <= 105 else "new" if seed <= 111 else "last"][name].update(result)
+            group = "old" if seed <= 105 else "new" if seed <= 111 else "last" if seed < 116 else "fresh"
+            totals[group][name].update(result)
+            if seed < 116:
+                totals["ten"][name].update(result)
     if totals["old"]["old"]["wrong"] != 155 or totals["old"]["old"]["right"] != 654:
         raise ValueError("Не воспроизведены результаты R103")
     for group, stats in totals.items():
