@@ -76,6 +76,7 @@ private fun replay(label: String, alphabets: List<String>) {
         check(none.cuts == 1 && none.draft == null && !none.disputed)
     }
     check(wrong == 3*calls && direct == calls && rescued == 3*calls)
+    check(displaced == calls)
     println("$label cases=$calls earlyWrong=$wrong retained=$direct restored=$rescued held=$held moved=$displaced")
 }
 
