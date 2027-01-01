@@ -82,3 +82,12 @@ class TwoDirections(unittest.TestCase):
         self.assertEqual(2, counts["one"])
         self.assertEqual(2, counts["bit_errors"])
         self.assertEqual(4, counts["changed.conflict"])
+
+    def test_minimum_double_cover_distinguishes_detection_from_correction(self):
+        from construction.research.remaining118 import smallest
+
+        three = ROWS + ((7, -15, 700, 100),)
+        profiles = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+        self.assertEqual((0, 1, 2), smallest(three, profiles, (0, 1, 2), 2))
+        self.assertIsNone(smallest(ROWS, TIED, (0, 1), 2))
+        self.assertIsNone(smallest(ROWS, ((1, 0), (1, 1)), (0, 1), 2))
