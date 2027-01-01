@@ -1,4 +1,4 @@
-"""Приёмка дополнена проверкой пропуска сверки и сохранности местных правок."""
+"""Приёмка дополнена проверкой порядка ответов окна и сохранности местных правок."""
 import io
 from importlib.util import find_spec
 from pathlib import Path
@@ -89,7 +89,8 @@ class WatchSession(unittest.TestCase):
                 self.assertEqual(first.download(1), ("result.txt", data))
 
     def test_known_prior_installations_are_not_replaced(self):
-        for revision in (start.DISPLAY_REVISION, start.SESSION_REVISION, start.INBOUND_REVISION, start.LEGACY_REVISION):
+        for revision in (start.MISSED_REVISION, start.DISPLAY_REVISION, start.SESSION_REVISION,
+                         start.INBOUND_REVISION, start.LEGACY_REVISION):
             with (
                 self.subTest(revision=revision), tempfile.TemporaryDirectory() as work,
                 patch.object(start, "CHECKOUT", Path(work)), patch("sys.stderr", io.StringIO()) as err,
@@ -98,6 +99,8 @@ class WatchSession(unittest.TestCase):
                 git.side_effect = lambda _, cmd, *args, **kw: revision if cmd == "rev-parse" else ""
                 self.assertEqual(start.prepare(install=False), Path(work) / "prostranstvo")
                 self.assertIn("отдельной папке", err.getvalue())
+                if revision == start.MISSED_REVISION:
+                    self.assertIn("запоздалый ответ", err.getvalue())
                 if revision == start.DISPLAY_REVISION:
                     self.assertIn("предыдущей сверки", err.getvalue())
                 self.assertFalse(any("fetch" in call.args or "checkout" in call.args for call in git.call_args_list))
