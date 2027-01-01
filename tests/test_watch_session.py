@@ -1,4 +1,4 @@
-"""Приёмка дополнена проверкой порядка ответов окна и сохранности местных правок."""
+"""Проверка установленного Часового, прерываний и сохранности местных правок."""
 import io
 import json
 import os
@@ -41,8 +41,18 @@ class WatchSession(unittest.TestCase):
         source = self.current_sandbox()
         subprocess.run([sys.executable, "-B", "-S", "-m", "unittest",
                         "tests.test_portable.WatchPortableTest.test_forecast_follows_target_sets_in_mixed_streams",
-                        "tests.test_portable.WatchPortableTest.test_target_history_survives_renumbering_but_not_eviction"],
+                        "tests.test_portable.WatchPortableTest.test_target_history_survives_renumbering_but_not_eviction",
+                        "tests.test_portable.WatchPortableTest.test_interrupted_contour_keeps_verified_request_but_never_trains"],
                        cwd=source, check=True, timeout=15)
+
+    def test_interrupted_runs_preserve_two_warm_windows(self):
+        source = self.current_sandbox()
+        probe = Path(__file__).resolve().with_name("watch_completed.py")
+        report = json.loads(subprocess.check_output([sys.executable, "-B", "-S", probe], timeout=60,
+                                                    env={**os.environ, "PYTHONPATH": str(source)}))
+        self.assertEqual(report, dict(traces=32768, steps=163840, gained=2810, lost=0,
+                                      old_match=37024, old_miss=37024, old_abstain=7872,
+                                      new_match=39834, new_miss=39834, new_abstain=2252))
 
     def test_shared_forecast_during_warmup(self):
         source = self.current_sandbox()
@@ -66,7 +76,7 @@ class WatchSession(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "linux" and find_spec("wasmtime"), "нужны Linux и Wasmtime")
     def test_watch_cycle_with_stand_patches(self):
         source = self.current_sandbox()
-        subprocess.run([sys.executable, "-B", "-m", "unittest", "tests.test_watch_cycle"],
+        subprocess.run([sys.executable, "-B", "-m", "unittest", "tests.test_watch_cycle", "tests.test_watch_completion"],
                        cwd=source, check=True, timeout=90)
 
     @unittest.skipUnless(sys.platform == "linux" and find_spec("wasmtime"), "нужны Linux и Wasmtime")
@@ -191,7 +201,8 @@ class WatchSession(unittest.TestCase):
                 self.assertEqual(first.download(1), ("result.txt", data))
 
     def test_known_prior_installations_are_not_replaced(self):
-        for revision in (start.CYCLE_REVISION, start.ATTEMPT_REVISION, start.ORDER_REVISION, start.MISSED_REVISION,
+        for revision in (start.TARGET_REVISION, start.CYCLE_REVISION, start.ATTEMPT_REVISION,
+                         start.ORDER_REVISION, start.MISSED_REVISION,
                          start.DISPLAY_REVISION, start.SESSION_REVISION, start.INBOUND_REVISION, start.LEGACY_REVISION):
             with (
                 self.subTest(revision=revision), tempfile.TemporaryDirectory() as work,
@@ -201,6 +212,8 @@ class WatchSession(unittest.TestCase):
                 git.side_effect = lambda _, cmd, *args, **kw: revision if cmd == "rev-parse" else ""
                 self.assertEqual(start.prepare(install=False), Path(work) / "prostranstvo")
                 self.assertIn("отдельной папке", err.getvalue())
+                if revision == start.TARGET_REVISION:
+                    self.assertIn("прерванные запуски", err.getvalue())
                 if revision == start.CYCLE_REVISION:
                     self.assertIn("другие файлы", err.getvalue())
                 if revision == start.ATTEMPT_REVISION:

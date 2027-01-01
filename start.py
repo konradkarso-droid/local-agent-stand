@@ -14,8 +14,9 @@ ROOT = Path(__file__).resolve().parent
 STATE = ROOT / ".stand"
 CHECKOUT = STATE / "Sandbox"
 UPSTREAM = "https://github.com/konradkarso-droid/Sandbox.git"
-# Часовой разделяет цели чтения. Сохраняем прежние установки и журналы.
-REVISION = "7457adb86e58dcbf7dca7cba5befa1f97f06236d"
+# Часовой учитывает завершение файлового контура. Прежние установки сохраняются.
+REVISION = "e6eb243df40ed0c2d3944f45d0a32e591c12a1b1"
+TARGET_REVISION = "7457adb86e58dcbf7dca7cba5befa1f97f06236d"
 CYCLE_REVISION = "6962a28a2d698b0594d946f7b90ed0e5925dc3e5"
 ATTEMPT_REVISION = "1b741642c2aea5a02e33148379a8ddc12a362c83"
 ORDER_REVISION = "3c6495c1bb796bd0d3bc98a0f4e8b503d3f975d3"
@@ -76,6 +77,9 @@ def prepare(*, install=True):
               file=sys.stderr)
     elif head == CYCLE_REVISION:
         print("Прогноз Часового может учитывать другие файлы той же задачи. "
+              "Для обновления подготовьте стенд в отдельной папке.", file=sys.stderr)
+    elif head == TARGET_REVISION:
+        print("Прогноз Часового может учитывать прерванные запуски файлового контура. "
               "Для обновления подготовьте стенд в отдельной папке.", file=sys.stderr)
     elif head != REVISION:
         raise RuntimeError("Рабочая копия Sandbox изменилась. Сохраните данные перед переустановкой.")
