@@ -3,6 +3,8 @@ package com.uroboros.will.tasks
 import com.uroboros.stock.StockJournal
 import com.uroboros.stock.StockJournal.Result
 import com.uroboros.stock.StockWindow
+import com.uroboros.will.forge.SequenceReview
+import com.uroboros.will.forge.StockExample
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -52,9 +54,12 @@ internal fun checkStock(root: Path) {
             window.send.doClick(0)
             return window.log.text.substringAfterLast("Александр")
         }
+        val review = say("""Разбери код: fun f(s: String) = s.replace("ab", "aa")""")
+        check("Повтор шага" in review && "Подтверждаю" !in review)
         say(request)
         check("Сколько было" in say("Например, пришло 12, списали 5, осталось 7"))
-        check("Подтверждаю" in say("0"))
+        val plan = say("0")
+        check("Подтверждаю" in plan && "остаток меняется с 7 на 12" in plan)
         check("не запускал" in say("Отмена"))
         check(window.send.isEnabled && !Files.exists(parent.resolve("journal")))
     }
@@ -94,6 +99,44 @@ internal fun checkStock(root: Path) {
     val ledger = StockJournal.open(app)
     check(ledger.unit == "кг" && ledger.read().rows.isEmpty())
     checkRevisions(Files.createDirectory(parent.resolve("revisions")))
+    checkPredictions(Files.createDirectory(parent.resolve("predictions")))
+}
+
+/** Сверяем модель перестановки с двумя раздельными журналами на диске.
+ * Запрос сохраняет идентификатор при смене места. */
+private fun checkPredictions(root: Path) {
+    val cases = listOf(0 to listOf(12, -5), 9 to listOf(-11, 8), 5 to listOf(-5, -5),
+        10 to listOf(12, -5), 7 to listOf(-5, -4, 2))
+    for ((id, case) in cases.withIndex()) {
+        val (initial, moves) = case
+        var left = initial
+        val example = StockExample(initial.toLong(), "шт", moves.map { change ->
+            val refused = left + change < 0
+            if (!refused) left += change
+            StockExample.Step(change > 0, kotlin.math.abs(change.toLong()), refused, left.toLong())
+        })
+        val hit = SequenceReview.stock(example).found.single()
+        fun run(suffix: String, order: List<Int>): SequenceReview.Effect {
+            val path = Files.createDirectory(root.resolve("$id-$suffix"))
+            val journal = StockJournal(path, "шт")
+            journal.initialize()
+            if (hit.input > 0) check(journal.apply(journal.read(), hit.input.toInt()).result == Result.SAVED)
+            val refused = mutableSetOf<Int>()
+            for (index in order) {
+                val reply = journal.apply(journal.read(), moves[index], UUID(0, index.toLong()))
+                when (reply.result) {
+                    Result.REFUSED -> refused += index
+                    Result.SAVED -> Unit
+                    else -> error("Неожиданный ответ журнала")
+                }
+            }
+            return SequenceReview.Effect(StockJournal.open(path).read().balance.toLong(), refused)
+        }
+        val order = moves.indices.toMutableList()
+        check(run("before", order) == hit.before)
+        java.util.Collections.swap(order, hit.edit.index, hit.edit.index + 1)
+        check(run("after", order) == hit.after)
+    }
 }
 
 private fun checkRevisions(dir: Path) {
