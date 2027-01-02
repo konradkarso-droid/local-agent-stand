@@ -1,0 +1,125 @@
+package com.uroboros.will.forge
+
+import com.uroboros.will.forge.Supervision184 as S
+import com.uroboros.will.forge.Supervision184.Fork
+
+// Только для эксперимента. Два противоположных ответа на R184 можно
+// временно подставить в историю, но нельзя записать как опыт владельца.
+private class Predictions185 {
+    private val seed = S.split(232)
+    private val histories = seed.options.indices.map { S.history + seed.pair(it) }
+    private val cache = mutableMapOf<Fork, List<Int?>>()
+
+    fun options(f: Fork) = cache.getOrPut(f) {
+        require(f.amount != seed.amount)
+        histories.map { f.hint(it)?.option }
+    }
+}
+
+private data class Rule185(val branch: Int, val divisor: Int, val residue: Int) {
+    fun predict(f: Fork, options: List<Int?>): Int? {
+        val flip = divisor != 0 && f.amount % divisor == residue
+        return options[if (flip) 1 - branch else branch]
+    }
+}
+
+private fun rules185(wide: Boolean) = (0..1).flatMap { branch ->
+    listOf(Rule185(branch, 0, 0)) + (2..12).flatMap { divisor ->
+        (0 until if (wide) divisor else 1).map { Rule185(branch, divisor, it) }
+    }
+}
+
+private data class Session185(val live: List<Rule185>, val asked: List<Int>, val predictions: Int)
+
+// Входы и оценки для закрытого экзамена этому коду не передаются.
+// Порядок при ничьей задаёт список. Исключаем уже заданные суммы.
+private fun infer185(bank: List<Rule185>, pool: List<Fork>, cache: Predictions185, balanced: Boolean,
+                     ask: (Fork) -> StepPreference.Choice?): Session185 {
+    var live = bank
+    val asked = mutableListOf<Int>()
+    var cost = 0
+    while (live.size > 1 && S.history.size + asked.size < StepPreference.size.last) {
+        var worst = live.size
+        var probe: Fork? = null
+        var votes = emptyList<Int>()
+        for (f in pool) {
+            if (f.amount in asked) continue
+            val opinions = cache.options(f)
+            if (null in opinions || opinions.distinct().size != 2) continue
+            val projected = live.map { checkNotNull(it.predict(f, opinions)) }
+            cost += projected.size
+            val first = projected.count { it == 0 }
+            val left = maxOf(first, live.size - first)
+            if (left < worst) {
+                worst = left
+                probe = f
+                votes = projected
+                if (!balanced || left * 2 <= live.size + 1) break
+            }
+        }
+        val f = probe ?: break
+        asked.add(f.amount)
+        val choice = ask(f)
+        val answer = f.options.indices.singleOrNull { f.pair(it) == choice }
+        if (answer == null || choice == null || f.lesson(answer, choice.kept.code) != choice)
+            return Session185(emptyList(), asked, cost)
+        live = live.filterIndexed { i, _ -> votes[i] == answer }
+    }
+    return Session185(live, asked, cost)
+}
+
+// Независимая разметка по видимым шагам R184. Номера вариантов меняются.
+private data class Owner185(val other: Boolean, val period: Int, val residue: Int = 0, val changed: Boolean = false) {
+    fun wants(f: Fork, exam: Boolean) =
+        other xor (period > 0 && (f.amount - residue) % period == 0) xor (exam && changed)
+}
+
+private data class Row185(val session: Session185, val right: Int, val wrong: Int)
+
+fun main() {
+    val cache = Predictions185()
+    val pool = ((121..180) + (229..239)).filter { it != 232 }.map(S::split)
+    val test = (181..228).map(S::split)
+    check(pool.size == 70 && (pool + test).distinctBy { it.amount }.size == 118)
+    val narrow = listOf(0) + (2..12)
+    val owners = listOf(false, true).flatMap { other ->
+        narrow.map { Owner185(other, it) } + (2..12).flatMap { d -> (1 until d).map { Owner185(other, d, it) } }
+    }
+    val series = linkedMapOf(
+        "base" to owners.filter { it.residue == 0 },
+        "offset" to owners.filter { it.residue != 0 },
+        "outside" to listOf(Owner185(false, 13), Owner185(false, 17)),
+        "changed" to listOf(Owner185(false, 0, changed = true)),
+        "five" to listOf(Owner185(false, 5))
+    )
+    for (wide in listOf(false, true)) {
+        val bank = rules185(wide)
+        check(infer185(bank, pool, cache, true) { null }.live.isEmpty())
+        check(infer185(bank, pool, cache, true) { S.history.first() }.live.isEmpty())
+        for (balanced in listOf(false, true)) for (reverse in listOf(false, true)) {
+            val inputs = if (reverse) pool.reversed() else pool
+            for ((kind, people) in series) {
+                val rows = people.map { owner ->
+                    val session = infer185(bank, inputs, cache, balanced) { it.ask(owner.wants(it, false)) }
+                    check(session.asked.size <= 5 && session.asked.distinct() == session.asked)
+                    var right = 0
+                    var wrong = 0
+                    for (f in test) {
+                        val advice = session.live.map { it.predict(f, cache.options(f)) }.distinct().singleOrNull() ?: continue
+                        if (advice == f.owner(owner.wants(f, true))) right++ else wrong++
+                    }
+                    Row185(session, right, wrong)
+                }
+                val accepted = rows.sumOf { it.right }
+                val errors = rows.sumOf { it.wrong }
+                if (kind == "base" || kind == "five" || wide && kind == "offset") check(errors == 0)
+                val total = 48 * rows.size
+                val path = if (kind == "five") " path=" + rows.single().session.asked else ""
+                println("wide=$wide balance=$balanced reverse=$reverse $kind full=" +
+                    rows.count { it.right == 48 } + "/" + rows.size + " advice=$accepted/$errors/" +
+                    (total - accepted - errors) + " questions=" + rows.sumOf { it.session.asked.size } +
+                    " predictions=" + rows.sumOf { it.session.predictions } + path)
+            }
+        }
+    }
+}

@@ -6,7 +6,7 @@ import com.uroboros.will.forge.StepPreference.Choice
 
 // Вся история в одной просьбе. Порядок вариантов чередуется.
 // Ни цель испытателя, ни ответы контроля в поиск вопроса не поступают.
-private object Supervision184 {
+internal object Supervision184 {
     private fun add(a: Int, b: Int) = checkNotNull(ForkReview.sum(a, b))
 
     class Fork(val amount: Int, a: Int, b: Int) {
@@ -41,8 +41,8 @@ private object Supervision184 {
     }
 
     private fun aligned(t: Int) = Fork(t, if (t % 2 == 0) 40 else 130, t - 120)
-    private fun split(t: Int) = Fork(t, t - 120, t - t / 3)
-    private val history = (280..286).map { aligned(it).ask(false) }
+    fun split(t: Int) = Fork(t, t - 120, t - t / 3)
+    val history = (280..286).map { aligned(it).ask(false) }
     private val pool = (287..289).map(::aligned) + (232..235).map(::split)
     private val test = (181..228).map(::split)
 
