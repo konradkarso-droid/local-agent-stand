@@ -42,5 +42,7 @@ def replay(source, classpath):
 
 
 if __name__ == "__main__":
-    import source_check
+    import os
+    from construction.research.origins47 import load
+    source_check = load(os.environ["R47_DESKTOP"])
     replay(source_check, sys.argv[1])

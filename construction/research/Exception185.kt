@@ -76,9 +76,17 @@ private data class Owner185(val other: Boolean, val period: Int, val residue: In
 
 private data class Row185(val session: Session185, val right: Int, val wrong: Int)
 
-fun main() {
+private fun study185(repair: Boolean) {
     val cache = Predictions185()
-    val pool = ((121..180) + (229..239)).filter { it != 232 }.map(S::split)
+    val original = ((121..180) + (229..239)).filter { it != 232 }.map(S::split)
+    fun usable(f: Fork) = cache.options(f).let { null !in it && it.distinct().size == 2 }
+    val pool = original.map { f ->
+        if (usable(f) || !repair) f else Fork(f.amount, f.amount - 120, f.amount - 1)
+    }
+    val changed = pool.indices.count { pool[it] !== original[it] }
+    println("repair=$repair before=" + original.count(::usable) + " after=" + pool.count(::usable) +
+        " changed=$changed hints=" + 2 * (original.size + changed))
+    for (f in pool) check(f.owner(false) != f.owner(true))
     val test = (181..228).map(S::split)
     check(pool.size == 70 && (pool + test).distinctBy { it.amount }.size == 118)
     val narrow = listOf(0) + (2..12)
@@ -115,11 +123,17 @@ fun main() {
                 if (kind == "base" || kind == "five" || wide && kind == "offset") check(errors == 0)
                 val total = 48 * rows.size
                 val path = if (kind == "five") " path=" + rows.single().session.asked else ""
-                println("wide=$wide balance=$balanced reverse=$reverse $kind full=" +
+                println("repair=$repair wide=$wide balance=$balanced reverse=$reverse $kind full=" +
                     rows.count { it.right == 48 } + "/" + rows.size + " advice=$accepted/$errors/" +
                     (total - accepted - errors) + " questions=" + rows.sumOf { it.session.asked.size } +
                     " predictions=" + rows.sumOf { it.session.predictions } + path)
             }
         }
     }
+}
+
+
+fun main() {
+    study185(false)
+    study185(true)
 }
