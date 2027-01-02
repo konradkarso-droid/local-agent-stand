@@ -644,6 +644,66 @@ private fun smokeTest() {
     checkCalculator()
     var now = 0L
     val trial = ChainDialog { now }
+    val task = "Создай функцию, прибавь 36 в два шага"
+    val options = ". Варианты: 18+18 или 12+24"
+    val history = ". Прежний выбор: 4+8 вместо 5+7, 6+12 вместо 9+9, 8+16 вместо 7+17, 9+18 вместо 16+11"
+    check("подсказка" in checkNotNull(trial.receive(task + options + history)).text)
+    check(trial.receive("Отмена")?.confirmed == null && !trial.active)
+    for (pair in listOf(options, ". Варианты: 12+24 или 18+18")) {
+        val learned = checkNotNull(trial.receive(task + pair + history))
+        check(learned.confirmed == null && "прежние примеры" in learned.text)
+        val plan = checkNotNull(trial.receive("4"))
+        check(plan.confirmed == null && "прибавить 12 → прибавить 24" in plan.text)
+        val approved = checkNotNull(trial.receive("Подтверждаю")?.confirmed)
+        check(approved.consume() == """["INT1",4,[["ADD",12],["ADD",24]]]""")
+        check(!trial.active)
+        val neutral = checkNotNull(trial.receive(task + pair))
+        check(neutral.confirmed == null && "по величине" in neutral.text)
+        check(trial.receive("4")?.confirmed == null)
+        val next = checkNotNull(trial.receive("Подтверждаю")?.confirmed)
+        check(next.consume() == """["INT1",4,[["ADD",18],["ADD",18]]]""")
+    }
+    val short = "удвой число, затем прибавь 6"
+    val long = "прибавь 1, затем умножь на 2, затем прибавь 4"
+    val chainTask = "Создай функцию. Варианты: "
+    for (pair in listOf("$short или $long", "$long или $short")) {
+        val choice = checkNotNull(trial.receive(chainTask + pair))
+        check(choice.confirmed == null && "меньше шагов" in choice.text)
+        val plan = checkNotNull(trial.receive("4"))
+        check(plan.confirmed == null && "умножить на 2 → прибавить 6" in plan.text)
+        val approved = checkNotNull(trial.receive("Подтверждаю")?.confirmed)
+        check(approved.consume() == """["INT1",4,[["MULTIPLY",2],["ADD",6]]]""")
+    }
+    val shifted = "прибавь 1, затем ограничь от 0 до 10"
+    val bounded = "ограничь от -1 до 9, затем прибавь 1"
+    val difference = checkNotNull(trial.receive(chainTask + "$shifted или $bounded"))
+    check("2147483647" in difference.text && !trial.active && trial.receive("Подтверждаю") == null)
+    val rare = "умножь на 998, затем ограничь от 0 до 1"
+    val opposite = "умножь на -998, затем ограничь от -1 до 0, затем умножь на -1"
+    check("первый даёт" in checkNotNull(trial.receive(chainTask + "$rare или $opposite")).text)
+    check(!trial.active && trial.receive("Подтверждаю") == null)
+    val tail = ", затем ограничь от 0 до 10, затем ограничь от 11 до 12"
+    val constant = chainTask + "умножь на 998$tail или умножь на 997$tail"
+    check("всегда дают 11" in checkNotNull(trial.receive(constant)).text)
+    check(trial.receive("123")?.confirmed == null)
+    val agreed = checkNotNull(trial.receive("Подтверждаю")?.confirmed)
+    check(agreed.consume() == """["INT1",123,[["MULTIPLY",997],["CLAMP",0,10],["CLAMP",11,12]]]""")
+    fun scaled(a: Int, b: Int, c: Int) =
+        "умножь на $a, затем умножь на $b, затем умножь на $c, затем ограничь от 0 до 1"
+    val fork = chainTask + scaled(950, 950, 950) + " или " + scaled(901, 968, 983)
+    check("первый даёт" in checkNotNull(trial.receive(fork)).text)
+    check(!trial.active && trial.receive("Подтверждаю") == null)
+    check("Не разобрал" in checkNotNull(trial.receive("$task, только по пятницам$options")).text)
+    check(!trial.active && trial.receive("Подтверждаю") == null)
+    check("другое разложение" in checkNotNull(trial.receive("$task, сначала 17$options")).text)
+    check(trial.receive("4")?.confirmed == null)
+    val revised = checkNotNull(trial.receive("Подтверждаю")?.confirmed)
+    check(revised.consume() == """["INT1",4,[["ADD",17],["ADD",19]]]""")
+    check(runCatching { revised.consume() }.isFailure)
+    check("копия" in checkNotNull(trial.receive("Восстанови исходник функции, прибавить 36 за два шага")).text)
+    check(!trial.active && trial.receive("Подтверждаю") == null)
+    check("1 → 3" in checkNotNull(trial.receive("Разбери код: fun f(n: Int): Int = n * 2 + 1")).text)
+    check(!trial.active && trial.receive("Подтверждаю") == null)
     trial.receive("Удвой число")
     trial.receive("7")
     now = java.util.concurrent.TimeUnit.MINUTES.toNanos(5)
@@ -659,6 +719,10 @@ private fun smokeTest() {
         panel.field.postActionEvent()
         return panel.log.text.substringAfterLast("Александр")
     }
+    val stockProbe = projectTurn("Создай приложение для учёта материалов на компьютере, " +
+        "не допускай ухода в минус, например, было 30, пришло 4, списали 15, осталось 19")
+    check("с начальным остатком 11" in stockProbe && "прогноз да, факт да" in stockProbe)
+    panel.reset.doClick()
     check("Сколько было" in projectTurn("Создай приложение для учёта материалов на компьютере, " +
         "не допускай ухода в минус, например, пришло 12, списали 5, осталось 17"))
     check("0 + 12 − 5 = 7" in projectTurn("0"))
@@ -815,6 +879,8 @@ private fun checkStudyWindow() {
         }
         val self = turn("Исследуй себя")
         check("292" in self && "584" in self)
+        check("Нижний регистр и замена" in self && "Два списания" in self &&
+            "Приход и списание" in self && "разница величин" in self)
         check("на связи" in turn("Ты на связи?"))
         check(reads.get() == 0)
         val initiative = turn("Кузница снова зависла.")
@@ -836,9 +902,11 @@ private fun checkStudyWindow() {
         SwingUtilities.invokeAndWait { panel.reset.doClick(0) }
         check("своей инициативе" in turn("Кузница зависла."))
         check(reads.get() == 4)
-        val unfinished = book.begin(OrderJournal.Kind.CHAIN)
+        // Число проб из самоисследования может встретиться и внутри номера
+        // квитанции. Проверяем ответ отдельно от обоих упоминаний номера.
+        val unfinished = book.begin(OrderJournal.Kind.CHAIN, "00000584-0000-4000-8000-000000000001")
         val pending = turn("Квитанция ${unfinished.id}")
-        check("неизвестен" in pending && "584" !in pending)
+        check(unfinished.id in pending && "неизвестен" in pending && "584" !in pending.replace(unfinished.id, ""))
         check("нет подтверждённого итога" in turn("Проверь любопытство"))
         check("Учту" !in turn("Подтверждаю"))
         val count = reads.get()
@@ -936,8 +1004,9 @@ fun main(args: Array<String>) {
         return
     }
     require(args.isEmpty())
+    val revision = System.getProperty("alexander.core")?.takeIf { it.matches(Regex("[a-f0-9]{40}")) }
+    loadResearch(revision) { OrderJournal.profileRoot() }
     SwingUtilities.invokeLater {
-        val revision = System.getProperty("alexander.core")?.takeIf { it.matches(Regex("[a-f0-9]{40}")) }
         val version = revision?.let { " · ядро " + it.take(8) }.orEmpty()
         val window = JFrame("Александр · Кузница$version")
         val content = Window { OrderJournal.profile() }

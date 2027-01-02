@@ -424,7 +424,26 @@ private fun checkMemoryWatch() {
     check("forecast missed" in touched.note(Skin().apply { english = true }, false))
 }
 
+private fun checkStringAlternatives() {
+    val chain = ChainDialog()
+    val request = """Разбери код: fun f(x: String) = x.lowercase().replace('А','е').lowercase().replace("аб","ее")""" +
+        " Примеры: «а» → «е», «-а» → «-е»"
+    fun read(text: String): String {
+        val reply = checkNotNull(chain.receive(text))
+        check(reply.confirmed == null && !chain.active)
+        return reply.text
+    }
+    check("для «б»" in read(request))
+    val held = read("$request Контроль: «б» → «секрет»")
+    check("для «б»" !in held && "секрет" !in held && "дают разные ответы" in held)
+    check(held == read("$request Контроль: «б» → «другой»"))
+    for (answer in listOf("е", "б"))
+        check("одна из проверенных" in read("$request, «б» → «$answer»"))
+    check(chain.receive("Подтверждаю")?.confirmed == null)
+}
+
 fun main(args: Array<String>) {
+    checkStringAlternatives()
     checkMemoryWatch()
     checkStock(java.nio.file.Path.of(args.single()))
     checkStageButtons()

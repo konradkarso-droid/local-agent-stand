@@ -62,11 +62,13 @@ internal class OrderJournal(private val directory: Path) {
     }
 
     companion object {
-        fun profile(): OrderJournal {
+        fun profileRoot(): Path {
             val home = Path.of(checkNotNull(System.getenv("LOCALAPPDATA")))
             require(home.isAbsolute && home.root?.toString()?.startsWith("\\\\") == false)
-            return OrderJournal(home.resolve("Alexander").resolve("Orders"))
+            return home.resolve("Alexander")
         }
+
+        fun profile() = OrderJournal(profileRoot().resolve("Orders"))
 
         fun selected(folder: Path, original: Path? = null): OrderJournal {
             val parent = folder.toAbsolutePath().normalize()

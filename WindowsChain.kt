@@ -2,6 +2,7 @@ package com.uroboros.will.tasks
 
 import com.uroboros.memory.*
 import com.uroboros.will.forge.IntChain
+import com.uroboros.will.forge.ForkRequest
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -115,6 +116,10 @@ internal class ChainDialog(private val clock: () -> Long = System::nanoTime) {
                 "Продолжить? Напиши «Подтверждаю» или «Отмена».")
         }
         if (text.length !in 1..1600 || text.any { it.isISOControl() }) return null
+        ForkRequest.review(text)?.let { review ->
+            draft = review.proposal
+            return Reply(review.message + if (draft != null) " С какого целого числа начать?" else "")
+        }
         draft = IntChain.segment(text) ?: return null
         return Reply("С какого целого числа начать?")
     }

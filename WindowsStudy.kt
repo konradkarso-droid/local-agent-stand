@@ -3,6 +3,11 @@ package com.uroboros.will.tasks
 import com.uroboros.initiative.LocalTools
 import com.uroboros.initiative.LocalTools.Choice
 import com.uroboros.initiative.LocalTools.Tool
+import com.uroboros.will.forge.ForgeLayout
+import com.uroboros.will.forge.LessonBook
+import com.uroboros.will.forge.SequenceReview
+import java.nio.file.Files
+import java.nio.file.Path
 
 /** One window, no durable owner history. Suggestions cannot call the model or create an order. */
 internal class WindowStudy {
@@ -120,7 +125,8 @@ internal class WindowStudy {
             val packaged = WindowStudy::class.java.getResource("/sandbox.sha256") != null
             val state = if (packaged) "В сборке есть перечень файлов Песочницы. Изоляцию проверяю только при заказе."
                 else "Не нашёл перечень файлов Песочницы. Запуск не подтверждён."
-            Reading(result.message + " Могу составить план, проверить расчёт, " +
+            Reading(result.message + "\n" + SequenceReview.research() +
+                "\nМогу составить план, проверить расчёт, " +
                 "собрать калькулятор или изменить его копию. $state " +
                 "Могу сверить выбранный файл модели по просьбе «Проверь модель». " +
                 "Для Falcon-H1 есть «Проба на RTX» с отдельным подтверждением. Граф всего проекта пока недоступен.", result.observed)
@@ -150,7 +156,34 @@ internal class WindowStudy {
     }
 }
 
+/** До создания окна. Папка для выдачи заказа и выбранный журнал
+ * не участвуют в выборе каталога учебных наблюдений. */
+internal fun loadResearch(revision: String?, home: () -> Path) {
+    val result = try {
+        revision?.let { LessonBook.research(home().resolve(ForgeLayout.ROOT).toFile(), it) { true } }
+    } catch (_: Exception) { null }
+    SequenceReview.install(result ?: SequenceReview.Library(note =
+        " Долговременная библиотека недоступна. Опыт только в этом окне."))
+}
+
+private fun checkResearch() {
+    val home = Files.createTempDirectory("alexander-lessons-").toRealPath()
+    try {
+        loadResearch("b".repeat(40)) { home }
+        check("опыт сохранён" in SequenceReview.research())
+        loadResearch("b".repeat(40)) { home }
+        check("опыт восстановлен" in SequenceReview.research() && "Из памяти" in SequenceReview.research())
+        check(!Files.exists(home.resolve("Orders")))
+        loadResearch(null) { error("Нет редакции") }
+        check("только в этом окне" in SequenceReview.research())
+    } finally {
+        SequenceReview.install(SequenceReview.Library())
+        home.toFile().deleteRecursively()
+    }
+}
+
 internal fun checkWindowStudy() {
+    checkResearch()
     val desk = WindowStudy()
     val both = "Кузница снова зависла и компьютер нагрелся."
     check(desk.turn("Кузница зависла.") == null)
