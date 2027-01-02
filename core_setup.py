@@ -12,8 +12,8 @@ import forge_setup as forge
 
 
 # Ядро диалога и инструменты сборки обновляются независимо.
-REVISION = "3517edb1e7e1619ecd4dfcc8de4f59aebb20ee28"
-SOURCES = "81c75173765adc5dfb501bf24640f35c54e68d32946e097c63763f28a630db09"
+REVISION = "84504154be52cb54926628f047ef5e4e889e3479"
+SOURCES = "4555a2028befbf4c665103ea1c2200810eb09c62b27ea27ce4876d432bf7aefa"
 JSON_SHA = "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed"
 SRC = "app/src/main/java/com/uroboros"
 MODELS = ("gguf_lib/src/main/java", "whisper_lib/src/main/java")
