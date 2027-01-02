@@ -644,6 +644,20 @@ private fun smokeTest() {
     checkCalculator()
     var now = 0L
     val trial = ChainDialog { now }
+    val task = "Создай функцию, прибавь 36 в два шага"
+    val options = ". Варианты: 18+18 или 12+24"
+    val history = ". Прежний выбор: 4+8 вместо 5+7, 6+12 вместо 9+9, 8+16 вместо 7+17, 9+18 вместо 16+11"
+    check("подсказка" in checkNotNull(trial.receive(task + options + history)).text)
+    check(trial.receive("Отмена")?.confirmed == null && !trial.active)
+    check("другое разложение" in checkNotNull(trial.receive("$task, сначала 17$options")).text)
+    check(trial.receive("4")?.confirmed == null)
+    val revised = checkNotNull(trial.receive("Подтверждаю")?.confirmed)
+    check(revised.consume() == """["INT1",4,[["ADD",17],["ADD",19]]]""")
+    check(runCatching { revised.consume() }.isFailure)
+    check("копия" in checkNotNull(trial.receive("Восстанови исходник функции, прибавить 36 за два шага")).text)
+    check(!trial.active && trial.receive("Подтверждаю") == null)
+    check("1 → 3" in checkNotNull(trial.receive("Разбери код: fun f(n: Int): Int = n * 2 + 1")).text)
+    check(!trial.active && trial.receive("Подтверждаю") == null)
     trial.receive("Удвой число")
     trial.receive("7")
     now = java.util.concurrent.TimeUnit.MINUTES.toNanos(5)
