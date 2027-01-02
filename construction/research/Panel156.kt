@@ -50,15 +50,18 @@ internal object Panel156 {
             IntExamples.pattern(code, 0) == IntExamples.pattern(correct, 0) && C.fits(code, cases(audit))
     }
 
-    fun history(): List<C.Lesson> = Kind.values().flatMap { kind ->
+    fun school() = Kind.values().flatMap { kind ->
         (0 until 6).map { i ->
             val a = 6 + i
             val b = 3 + (3 * i + kind.ordinal) % 7
-            val t = Task(kind, a, b, 2 * a + listOf(1, 4, 2, 5, 3, 1)[i], "x")
-            check(t.exact(t.correct) && !C.fits(t.before, t.cases(audit)))
-            C.Lesson(t.draft, t.correct, true)
+            Task(kind, a, b, 2 * a + listOf(1, 4, 2, 5, 3, 1)[i], "x")
         }
     }.shuffled(kotlin.random.Random(155))
+
+    fun history(): List<C.Lesson> = school().map { t ->
+        check(t.exact(t.correct) && !C.fits(t.before, t.cases(audit)))
+        C.Lesson(t.draft, t.correct, true)
+    }
 
     fun panel() = Kind.values().flatMap { kind ->
         (0 until 48).map { i ->
