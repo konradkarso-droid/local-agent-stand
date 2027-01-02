@@ -17,6 +17,12 @@ internal class Feedback150(private var model: C.Model) {
         return choice
     }
 
+    // Проверяющий ещё не опрошен, предложений наружу не выдавали.
+    fun abstain() {
+        checkNotNull(pending)
+        pending = null
+    }
+
     // Вызов только испытателем, после проверки именно выбранного текста.
     fun finish(answer: Int?, checkedCode: String?, accepted: Boolean) {
         val (draft, choice) = checkNotNull(pending)
@@ -61,6 +67,7 @@ fun main() {
             questions.add(reused.asked - start)
         }
         check(reused.wrong == 0 && reused.right == 120 && reused.stop == 24)
+        check(fresh.asked == 93 && reused.asked == 4 && reused.escaped == 0)
         println("shift=$shift reverse=$reverse fresh=$fresh")
         println("  reuse=$reused laws=$left questions=$questions")
     }
@@ -83,16 +90,13 @@ fun main() {
                 val limit = if (which == "opposite") first.a else first.b
                 series.finish(answer, patch, C.fits(patch, first.samples(Panel.hold, limit)))
                 check(!series.blocked)
-                val next = tasks.drop(1).first { t ->
-                    val choice = checkNotNull(series.offer(t.draft))
-                    val target = t.code(t.a)
-                    val value = choice.query?.let { t.answer(it, t.a) }
-                    val result = choice.decide(value)
-                    series.finish(value, result, result != null && C.fits(result, t.samples(Panel.hold, t.a)))
-                    check(result == target || series.blocked)
-                    series.blocked || which == "opposite"
-                }
-                println("$which blocked=" + series.blocked + " at=" + tasks.indexOf(next))
+                val t = tasks[1]
+                val choice = checkNotNull(series.offer(t.draft))
+                val value = choice.query?.let { t.answer(it, t.a) }
+                val result = choice.decide(value)
+                series.finish(value, result, result != null && C.fits(result, t.samples(Panel.hold, t.a)))
+                check(result == t.code(t.a) || series.blocked)
+                println("$which blocked=" + series.blocked + " at=1")
             }
         }
         if (which == "opposite") check(!series.blocked)

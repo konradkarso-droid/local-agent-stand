@@ -6,9 +6,9 @@ import com.uroboros.will.forge.Compare145 as Panel
 internal object Witness151 {
     // Здесь ещё нет ответа на вопрос и нет доступа к контролю.
     fun select(draft: C.Draft, choice: C.Choice, pool: List<Int>, count: () -> Unit): Int? {
-        val q = choice.query ?: return null
+        if (choice.variants.isEmpty()) return null
         val candidates = (choice.variants + draft.code).distinct()
-        val occupied = draft.open.map { it.input }.toSet() + q
+        val occupied = draft.open.map { it.input }.toSet() + listOfNotNull(choice.query)
         return ForgeQuestions.separate(candidates, pool, occupied, ForgeCore.Profile.MOBILE.budget) { code, x ->
             count()
             IntExamples.operation(code)?.invoke(x)

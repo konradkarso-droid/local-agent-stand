@@ -122,5 +122,10 @@ fun main() {
             println("  $mode $stats")
         }
     }
-    for ((mode, sum) in total) println("TOTAL $mode $sum")
+    for ((mode, sum) in total) {
+        println("TOTAL $mode $sum")
+        check(sum.escaped == 0 && sum.right + sum.wrong + sum.stop == 144)
+    }
+    check(total.getValue(C.Mode.SHORTEST).run { right == 96 && wrong == 24 })
+    check(total.getValue(C.Mode.ALL).run { right == 120 && wrong == 0 && asked == 93 })
 }
