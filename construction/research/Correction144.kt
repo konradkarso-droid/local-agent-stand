@@ -58,7 +58,7 @@ internal object Correction144 {
             }.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
         }
 
-    private fun grammar(width: Int): Sequence<Expr> = sequence {
+    fun grammar(width: Int): Sequence<Expr> = sequence {
         val leaves = (0 until width).map { i -> Expr("n" + i, 0) { it[i] } } +
             listOf(Expr("0", 0) { 0 }, Expr("1", 0) { 1 })
         val operators = listOf("+", "-", "*", "min", "max")
