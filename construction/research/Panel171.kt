@@ -12,7 +12,9 @@ internal object Panel171 {
     enum class Style { EQUAL, DOUBLE, OFFSET }
     const val tag = "lab"
 
-    data class Task(val trial: Cold161.Trial, val pair: Pairing, val first: String) {
+    data class Task(val trial: Cold161.Trial, val pair: Pairing, val first: String,
+                    val expectedShift: Int, val expectedCap: Int) {
+        fun result(x: Int) = minOf(x + expectedShift, expectedCap)
         fun answer(invert: Boolean): String =
             if (!invert) first else trial.options.single { it.code != first }.code
     }
@@ -29,8 +31,8 @@ internal object Panel171 {
         val two = program(name, a + shift, b - shift, cap, op)
         require(one != two && op in setOf(Op.ADD, Op.SUBTRACT))
         val candidates = if (reverse) listOf(two, one) else listOf(one, two)
+        val total = if (op == Op.ADD) a + b else -a - b
         val open = listOf(-7, 0, 9).map { x ->
-            val total = if (op == Op.ADD) a + b else -a - b
             IntExamples.Case(x, minOf(x + total, cap))
         }
         check(candidates.all { C.fits(it.code, open) } && !C.fits(before.code, open))
@@ -38,7 +40,7 @@ internal object Panel171 {
         val pair = checkNotNull(Signals164.describe(trial))
         check(C.form(one.code)!!.key == C.form(two.code)!!.key)
         check(listOf(View.OUTPUT, View.MOTION, View.LENGTH, View.NOVEL).none(pair::separates))
-        return Task(trial, pair, one.code)
+        return Task(trial, pair, one.code, total, cap)
     }
 
     fun panel(style: Style): List<Task> {

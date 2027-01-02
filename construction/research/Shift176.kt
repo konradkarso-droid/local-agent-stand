@@ -23,9 +23,7 @@ private fun experiment176(name: String, data: List<P.Task>, model: Contrast172.M
                 suggestions.add(advice, chosen)
                 continue
             }
-            val p = t.trial.options.first()
-            val sum = checkNotNull(p.steps).sumOf { it.n }
-            val label = Active175.checked(t, chosen) { x -> minOf(x + sum, p.bound) }
+            val label = Active175.checked(t, chosen, t::result)
             asked.add(i + 1)
             if (advice != label.code) active = false
         }
@@ -37,9 +35,7 @@ private fun experiment176(name: String, data: List<P.Task>, model: Contrast172.M
 fun main() {
     val panel = P.panel(P.Style.OFFSET)
     val lessons = panel.take(24).map { t ->
-        val p = t.trial.options.first()
-        val sum = checkNotNull(p.steps).sumOf { it.n }
-        Active175.checked(t, t.first) { x -> minOf(x + sum, p.bound) }
+        Active175.checked(t, t.first, t::result)
     }
     val fit = checkNotNull(Contrast172.learn(lessons.take(12), lessons.drop(12)))
     check(fit.rules.isNotEmpty())
