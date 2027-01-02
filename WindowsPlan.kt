@@ -1004,8 +1004,9 @@ fun main(args: Array<String>) {
         return
     }
     require(args.isEmpty())
+    val revision = System.getProperty("alexander.core")?.takeIf { it.matches(Regex("[a-f0-9]{40}")) }
+    loadResearch(revision) { OrderJournal.profileRoot() }
     SwingUtilities.invokeLater {
-        val revision = System.getProperty("alexander.core")?.takeIf { it.matches(Regex("[a-f0-9]{40}")) }
         val version = revision?.let { " · ядро " + it.take(8) }.orEmpty()
         val window = JFrame("Александр · Кузница$version")
         val content = Window { OrderJournal.profile() }
