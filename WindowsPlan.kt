@@ -663,6 +663,29 @@ private fun smokeTest() {
         val next = checkNotNull(trial.receive("Подтверждаю")?.confirmed)
         check(next.consume() == """["INT1",4,[["ADD",18],["ADD",18]]]""")
     }
+    val short = "удвой число, затем прибавь 6"
+    val long = "прибавь 1, затем умножь на 2, затем прибавь 4"
+    val chainTask = "Создай функцию. Варианты: "
+    for (pair in listOf("$short или $long", "$long или $short")) {
+        val choice = checkNotNull(trial.receive(chainTask + pair))
+        check(choice.confirmed == null && "меньше шагов" in choice.text)
+        val plan = checkNotNull(trial.receive("4"))
+        check(plan.confirmed == null && "умножить на 2 → прибавить 6" in plan.text)
+        val approved = checkNotNull(trial.receive("Подтверждаю")?.confirmed)
+        check(approved.consume() == """["INT1",4,[["MULTIPLY",2],["ADD",6]]]""")
+    }
+    val shifted = "прибавь 1, затем ограничь от 0 до 10"
+    val bounded = "ограничь от -1 до 9, затем прибавь 1"
+    val difference = checkNotNull(trial.receive(chainTask + "$shifted или $bounded"))
+    check("2147483647" in difference.text && !trial.active && trial.receive("Подтверждаю") == null)
+    val rare = "умножь на 998, затем ограничь от 0 до 1"
+    val opposite = "умножь на -998, затем ограничь от -1 до 0, затем умножь на -1"
+    check("первый даёт" in checkNotNull(trial.receive(chainTask + "$rare или $opposite")).text)
+    check(!trial.active && trial.receive("Подтверждаю") == null)
+    val tail = ", затем ограничь от 0 до 10, затем ограничь от 11 до 12"
+    val partial = chainTask + "умножь на 998$tail или умножь на 997$tail"
+    check("весь диапазон" in checkNotNull(trial.receive(partial)).text)
+    check(!trial.active && trial.receive("Подтверждаю") == null)
     check("Не разобрал" in checkNotNull(trial.receive("$task, только по пятницам$options")).text)
     check(!trial.active && trial.receive("Подтверждаю") == null)
     check("другое разложение" in checkNotNull(trial.receive("$task, сначала 17$options")).text)
