@@ -9,7 +9,7 @@ import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.runBlocking
 
 // Выбор кнопки в пределах одного вопроса. Ввод произвольного кода не предусмотрен.
-private class Question168(private val pair: Pairing) {
+internal class Question168(private val pair: Pairing) {
     class Button(val text: String)
     private val choices: Map<Button, String>
     val buttons get() = choices.keys
@@ -35,7 +35,7 @@ private class Question168(private val pair: Pairing) {
 }
 
 // Испытатель имитирует выбор автора по его цепочке, без доступа к таблице кнопка → код.
-private fun simulate(pair: Pairing, q: Question168, wanted: String): Question168.Button {
+internal fun simulate168(pair: Pairing, q: Question168, wanted: String): Question168.Button {
     val program = pair.options.single { it.program.code == wanted }.program
     val other = pair.options.single { it.program.code != wanted }.program
     val chain = checkNotNull(program.steps)
@@ -60,7 +60,7 @@ private fun verify(group: List<Signals164.Example>) {
         }
         for (option in pair.options) {
             val text = option.program.code
-            val reply = simulate(pair, q, text)
+            val reply = simulate168(pair, q, text)
             check(q.resolve(pair.reverse(), reply) == text)
             check(reversed.resolve(pair, reply) == null)
             check(q.resolve(pair.copy(source = pair.source.copy(revision = "changed")), reply) == null)

@@ -7,9 +7,9 @@ import com.uroboros.will.forge.Signals164.View
 import kotlin.random.Random
 
 // Связи видят только метки и пару программ. Ни сценарий, ни место задачи в ряду им не известны.
-private data class Observation(val pair: Pairing, val tags: Map<Char, Int>, val answer: String)
+internal data class Observation(val pair: Pairing, val tags: Map<Char, Int>, val answer: String)
 
-private class Association(val fields: String) {
+internal class Association(val fields: String) {
     private val books = mutableMapOf<String, Links165>()
     private fun key(tags: Map<Char, Int>) = fields.map { it.toString() + tags.getValue(it) }.joinToString("/")
 
@@ -25,13 +25,13 @@ private class Association(val fields: String) {
     }
 }
 
-private enum class Scenario { ONE, BOTH, RANDOM, DECOY, UNKNOWN, HIDDEN }
+internal enum class Scenario { ONE, BOTH, RANDOM, DECOY, UNKNOWN, HIDDEN }
 
-private fun rows(examples: List<Example>, scenario: Scenario): List<Observation> {
+internal fun rows169(examples: List<Example>, scenario: Scenario, shift: Int = 48): List<Observation> {
     val random = Random(16901)
     val ids = examples.indices.chunked(8).flatMap { batch -> batch.map { it % 8 }.shuffled(random) }
     return examples.mapIndexed { i, e ->
-        val test = i >= 48
+        val test = i >= shift
         val a = ids[i] and 1
         val b = (ids[i] shr 1) and 1
         val c = (ids[i] shr 2) and 1
@@ -54,15 +54,20 @@ private fun rows(examples: List<Example>, scenario: Scenario): List<Observation>
 private fun consensus(models: List<Association>, pair: Pairing, tags: Map<Char, Int>): String? =
     models.map { it.advice(pair, tags) ?: return null }.distinct().singleOrNull()
 
-private fun evaluate(examples: List<Example>, scenario: Scenario) {
-    val data = rows(examples, scenario)
+internal fun learn169(data: List<Observation>): List<Association> {
+    require(data.size == 48)
     val lessons = data.take(24)
     val validation = data.subList(24, 48)
-    val test = data.drop(48)
     val models = listOf("A", "B", "C", "AB", "AC", "BC").map { fields ->
         Association(fields).also { model -> lessons.forEach(model::learn) }
     }
-    val kept = models.filter { book -> validation.all { book.advice(it.pair, it.tags) == it.answer } }
+    return models.filter { book -> validation.all { book.advice(it.pair, it.tags) == it.answer } }
+}
+
+private fun evaluate(examples: List<Example>, scenario: Scenario) {
+    val data = rows169(examples, scenario)
+    val kept = learn169(data.take(48))
+    val test = data.drop(48)
     val shortest = kept.minOfOrNull { it.fields.length }
     val modes = mapOf(
         "single" to kept.filter { it.fields.length == 1 },
