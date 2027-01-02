@@ -9,8 +9,11 @@ import kotlinx.coroutines.runBlocking
 
 // По образцу FileRepairTest и Live147. В модельном слоте отвечает испытуемый поиск.
 fun main(args: Array<String>) = runBlocking {
+    archived159(File(args.single()), checkNotNull(F.learn(Panel156.history())), Panel156.Kind.values().toSet())
+}
+
+internal suspend fun archived159(mobile: File, bank: F.Bank, kinds: Set<Panel156.Kind>) {
     val root = createTempDirectory("live159").toFile()
-    val mobile = File(args.single())
     val id = ForgeAdmission.REPAIR_ORDER
     val assets = mapOf("revision" to Panel156.source.revision,
         "CHECKLIST.md" to File(mobile, "CHECKLIST.md").readText(),
@@ -20,7 +23,6 @@ fun main(args: Array<String>) = runBlocking {
     val suffix = "  \r\n// keep-suffix\r\n"
     var compiled = 0
     var run = 0
-    val bank = checkNotNull(F.learn(Panel156.history()))
     suspend fun attempt(t: Panel156.Task, scenario: String) {
         val d = t.draft
         val pool = Panel156.pool(d, true)
@@ -69,7 +71,7 @@ fun main(args: Array<String>) = runBlocking {
         else check(r.stop == ForgeRun.Stop.SAMPLES && r.controlMatches == 0)
     }
     try {
-        val tasks = Panel156.panel().distinctBy { it.kind }
+        val tasks = Panel156.panel().filter { it.kind in kinds }.distinctBy { it.kind }
         val mixed = tasks.single { it.kind == Panel156.Kind.MIX }
         attempt(mixed, "empty")
         attempt(mixed, "reject")

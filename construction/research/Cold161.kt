@@ -19,6 +19,9 @@ internal object Cold161 {
     data class Program(val code: String, val steps: List<Step>?, val bound: Int) {
         fun affine(): Triple<Int, Int, Int>? {
             val chain = steps ?: return null
+            val parameter = code.substringAfter("fun score(").substringBefore(':')
+            val body = chain.fold(parameter) { text, step -> step.render(text) }
+            if (code != "fun score($parameter: Int): Int = $body.coerceAtMost($bound)") return null
             val parsed = IntChain.segment(chain.joinToString(", затем ") { it.describe() }) ?: return null
             if (parsed.steps != chain) return null
             val (k, n) = parsed.affineAfter() ?: return null
