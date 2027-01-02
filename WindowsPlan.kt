@@ -649,6 +649,22 @@ private fun smokeTest() {
     val history = ". Прежний выбор: 4+8 вместо 5+7, 6+12 вместо 9+9, 8+16 вместо 7+17, 9+18 вместо 16+11"
     check("подсказка" in checkNotNull(trial.receive(task + options + history)).text)
     check(trial.receive("Отмена")?.confirmed == null && !trial.active)
+    for (pair in listOf(options, ". Варианты: 12+24 или 18+18")) {
+        val learned = checkNotNull(trial.receive(task + pair + history))
+        check(learned.confirmed == null && "прежние примеры" in learned.text)
+        val plan = checkNotNull(trial.receive("4"))
+        check(plan.confirmed == null && "прибавить 12 → прибавить 24" in plan.text)
+        val approved = checkNotNull(trial.receive("Подтверждаю")?.confirmed)
+        check(approved.consume() == """["INT1",4,[["ADD",12],["ADD",24]]]""")
+        check(!trial.active)
+        val neutral = checkNotNull(trial.receive(task + pair))
+        check(neutral.confirmed == null && "по величине" in neutral.text)
+        check(trial.receive("4")?.confirmed == null)
+        val next = checkNotNull(trial.receive("Подтверждаю")?.confirmed)
+        check(next.consume() == """["INT1",4,[["ADD",18],["ADD",18]]]""")
+    }
+    check("Не разобрал" in checkNotNull(trial.receive("$task, только по пятницам$options")).text)
+    check(!trial.active && trial.receive("Подтверждаю") == null)
     check("другое разложение" in checkNotNull(trial.receive("$task, сначала 17$options")).text)
     check(trial.receive("4")?.confirmed == null)
     val revised = checkNotNull(trial.receive("Подтверждаю")?.confirmed)

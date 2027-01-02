@@ -167,8 +167,8 @@ python3 "$stand/start.py" --forge
 Незавершённый заказ имеет статус `unknown`. Это не разрешение начать заново.
 У старых заказов и в отдельном режиме остаётся общая квитанция без шагов JVM.
 
-[plan]: https://github.com/konradkarso-droid/agent-mobile/blob/f7b865515222c2ae1ece1b914db3b4b94e168321/PLAN.md#связка-на-пк-d01
-[mobile]: https://github.com/konradkarso-droid/agent-mobile/tree/f7b865515222c2ae1ece1b914db3b4b94e168321
+[plan]: https://github.com/konradkarso-droid/agent-mobile/blob/39c73ff5f9265b982559d30ee7586cb6ee621295/PLAN.md#связка-на-пк-d01
+[mobile]: https://github.com/konradkarso-droid/agent-mobile/tree/39c73ff5f9265b982559d30ee7586cb6ee621295
 [tools]: https://github.com/konradkarso-droid/agent-mobile/tree/11e78231774be0471c3d6cb3261f4110f1198052
 [sandbox]: https://github.com/konradkarso-droid/Sandbox/tree/e6eb243df40ed0c2d3944f45d0a32e591c12a1b1
 
