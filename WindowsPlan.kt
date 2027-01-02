@@ -719,6 +719,10 @@ private fun smokeTest() {
         panel.field.postActionEvent()
         return panel.log.text.substringAfterLast("Александр")
     }
+    val stockProbe = projectTurn("Создай приложение для учёта материалов на компьютере, " +
+        "не допускай ухода в минус, например, было 30, пришло 4, списали 15, осталось 19")
+    check("с начальным остатком 11" in stockProbe && "прогноз да, факт да" in stockProbe)
+    panel.reset.doClick()
     check("Сколько было" in projectTurn("Создай приложение для учёта материалов на компьютере, " +
         "не допускай ухода в минус, например, пришло 12, списали 5, осталось 17"))
     check("0 + 12 − 5 = 7" in projectTurn("0"))
@@ -875,6 +879,8 @@ private fun checkStudyWindow() {
         }
         val self = turn("Исследуй себя")
         check("292" in self && "584" in self)
+        check("Нижний регистр и замена" in self && "Два списания" in self &&
+            "Приход и списание" in self && "разница величин" in self)
         check("на связи" in turn("Ты на связи?"))
         check(reads.get() == 0)
         val initiative = turn("Кузница снова зависла.")

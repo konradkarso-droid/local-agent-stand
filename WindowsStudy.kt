@@ -3,6 +3,7 @@ package com.uroboros.will.tasks
 import com.uroboros.initiative.LocalTools
 import com.uroboros.initiative.LocalTools.Choice
 import com.uroboros.initiative.LocalTools.Tool
+import com.uroboros.will.forge.SequenceReview
 
 /** One window, no durable owner history. Suggestions cannot call the model or create an order. */
 internal class WindowStudy {
@@ -120,7 +121,8 @@ internal class WindowStudy {
             val packaged = WindowStudy::class.java.getResource("/sandbox.sha256") != null
             val state = if (packaged) "В сборке есть перечень файлов Песочницы. Изоляцию проверяю только при заказе."
                 else "Не нашёл перечень файлов Песочницы. Запуск не подтверждён."
-            Reading(result.message + " Могу составить план, проверить расчёт, " +
+            Reading(result.message + "\n" + SequenceReview.research() +
+                "\nМогу составить план, проверить расчёт, " +
                 "собрать калькулятор или изменить его копию. $state " +
                 "Могу сверить выбранный файл модели по просьбе «Проверь модель». " +
                 "Для Falcon-H1 есть «Проба на RTX» с отдельным подтверждением. Граф всего проекта пока недоступен.", result.observed)
