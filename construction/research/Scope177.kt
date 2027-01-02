@@ -12,7 +12,7 @@ internal object Scope177 {
 
     data class Effect(val scale: Int, val shift: Int, val cap: Int?)
     data class Requirement(val source: C.Source, val goal: Goal, val effect: Effect,
-                           val count: Int, val first: IntChain.Step? = null)
+                           val count: Int?, val first: IntChain.Step? = null)
     class Path private constructor(val code: String, val steps: List<IntChain.Step>, val effect: Effect) {
         companion object {
             fun plain(chain: IntChain): Path? {
@@ -35,10 +35,10 @@ internal object Scope177 {
         var g = Graph.parse(before)
         fun stop() = Review(Decision.STOP, emptySet(), g)
         if (source != spec.source || source.goal.isBlank() || source.revision.isBlank() ||
-            paths.isEmpty() || paths.any { it == null } || spec.count <= 0) return stop()
+            paths.isEmpty() || paths.any { it == null } || (spec.count != null && spec.count <= 0)) return stop()
         g = checkNotNull(Graph.close(g, "scope", "typed Int paths, same task"))
         val fits = paths.filterNotNull().filter { p ->
-            p.effect == spec.effect && p.steps.size == spec.count &&
+            p.effect == spec.effect && (spec.count == null || p.steps.size == spec.count) &&
                 (spec.first == null || p.steps.first() == spec.first)
         }.map { it.code }.toSet()
         if (fits.isEmpty()) return stop()
@@ -48,7 +48,7 @@ internal object Scope177 {
             Goal.EFFECT -> if (fits.size == 1) Decision.SINGLE else Decision.GROUP
         }
         val ask = when (decision) {
-            Decision.ASK_GOAL -> "Что требуется сохранить кроме результата и числа шагов?"
+            Decision.ASK_GOAL -> "Достаточно указанного результата или нужно сохранить и способ вычисления?"
             Decision.ASK_STEP -> "Какой именно текст следует восстановить?"
             else -> null
         }
