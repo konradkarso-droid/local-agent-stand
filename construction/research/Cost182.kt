@@ -72,11 +72,13 @@ fun main() {
                 " predictions=" + costs.sum() + " $costs caught=" + rows.sumOf { it.caught } +
                 " less=" + changes.count { it.first.predictions < it.second.predictions } +
                 " more=" + changes.count { it.first.predictions > it.second.predictions })
-            if (index < 2) {
-                check(rows.all { it.accepted } && rows.sumOf { it.caught } == 144)
-                check(choices.count { it.query != null } == 144)
-                if (mode == Order182.LOCAL) check(costs.sum() == 1296)
+            check(rows.all { it.accepted } && rows.sumOf { it.caught } == 144)
+            check(choices.count { it.query != null } == 144)
+            if (mode == Order182.LOCAL) check(costs.sum() == 1296)
+            if (mode == Order182.HIGH) {
+                check(costs.sum() == 1104 && changes.none { it.first.predictions > it.second.predictions })
             }
+            if (mode == Order182.ZERO && index == 2) check(changes.count { it.first.predictions > it.second.predictions } == 8)
         }
     }
 }

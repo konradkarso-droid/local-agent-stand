@@ -52,17 +52,18 @@ private class Transfer183(private val books: Map<String, Links165>) {
         for ((key, group) in groups) {
             val seen = mutableSetOf<String>()
             fun confirm(): String? {
+                val predictions = mutableMapOf<String, String?>()
                 val probe = ForgeQuestions.separate(candidates, group.filter { it.origin !in seen },
                     budget = budget - review.predictions) { context, p ->
                     review.predictions++
-                    advice(context, p)
+                    advice(context, p).also { predictions[context] = it }
                 } ?: return null
                 seen.add(probe.origin)
                 val question = Question168(probe)
                 review.questions++
                 val text = question.resolve(probe, ask(probe, question)) ?: return null
                 if (!verify(probe, text)) return null
-                return candidates.singleOrNull { advice(it, probe) == text }
+                return candidates.singleOrNull { predictions[it] == text }
             }
             val first = confirm()
             review.labels[key] = if (first != null && mode == Mode183.DOUBLE && confirm() != first) null else first
@@ -94,7 +95,8 @@ fun main() {
     val probes = fixtures.map { it.second.first.pair }
     check(fixtures.size == byId.size && (data.school + data.test).none { it.pair.origin in byId })
     val keys = probes.map(::shape183).distinct().sorted()
-    check(keys.size > 1 && probes.all { shape183(it) == shape183(it.reverse()) })
+    check(probes.size == 37 && data.test.size == 207)
+    check(keys.size == 3 && probes.all { shape183(it) == shape183(it.reverse()) })
     println("probes=" + probes.size + " groups=" + probes.groupingBy(::shape183).eachCount())
     println("exam=" + data.test.groupingBy { shape183(it.pair) }.eachCount())
     val absent = engine.prepare(null, Mode183.EACH, probes, { _, _ -> error("asked") }, { _, _ -> false })
@@ -134,9 +136,9 @@ fun main() {
         check(score.right + score.wrong + score.silent == data.test.size)
         if (mode != Mode183.BRIDGE) when (policy) {
             Policy183.SILENT, Policy183.FOREIGN, Policy183.FAILED -> check(score.silent == data.test.size)
-            Policy183.LEFT, Policy183.RIGHT -> check(score.wrong == 0)
-            Policy183.MIXED -> if (mode != Mode183.ONE) check(score.wrong == 0)
-            Policy183.REVERSED -> check(score.right == 0)
+            Policy183.LEFT, Policy183.RIGHT -> check(score.right == data.test.size)
+            Policy183.MIXED -> if (mode == Mode183.ONE) check(score.wrong == 96) else check(score.right == data.test.size)
+            Policy183.REVERSED -> check(score.wrong == data.test.size)
         }
     }
 }
