@@ -683,8 +683,15 @@ private fun smokeTest() {
     check("первый даёт" in checkNotNull(trial.receive(chainTask + "$rare или $opposite")).text)
     check(!trial.active && trial.receive("Подтверждаю") == null)
     val tail = ", затем ограничь от 0 до 10, затем ограничь от 11 до 12"
-    val partial = chainTask + "умножь на 998$tail или умножь на 997$tail"
-    check("весь диапазон" in checkNotNull(trial.receive(partial)).text)
+    val constant = chainTask + "умножь на 998$tail или умножь на 997$tail"
+    check("всегда дают 11" in checkNotNull(trial.receive(constant)).text)
+    check(trial.receive("123")?.confirmed == null)
+    val agreed = checkNotNull(trial.receive("Подтверждаю")?.confirmed)
+    check(agreed.consume() == """["INT1",123,[["MULTIPLY",997],["CLAMP",0,10],["CLAMP",11,12]]]""")
+    fun scaled(a: Int, b: Int, c: Int) =
+        "умножь на $a, затем умножь на $b, затем умножь на $c, затем ограничь от 0 до 1"
+    val fork = chainTask + scaled(950, 950, 950) + " или " + scaled(901, 968, 983)
+    check("первый даёт" in checkNotNull(trial.receive(fork)).text)
     check(!trial.active && trial.receive("Подтверждаю") == null)
     check("Не разобрал" in checkNotNull(trial.receive("$task, только по пятницам$options")).text)
     check(!trial.active && trial.receive("Подтверждаю") == null)
