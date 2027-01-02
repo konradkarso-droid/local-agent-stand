@@ -5,8 +5,7 @@ import com.uroboros.will.forge.Supervision184.Fork
 
 // Только для эксперимента. Два противоположных ответа на R184 можно
 // временно подставить в историю, но нельзя записать как опыт владельца.
-private class Predictions185 {
-    private val seed = S.split(232)
+private class Predictions185(val seed: Fork) {
     private val histories = seed.options.indices.map { S.history + seed.pair(it) }
     private val cache = mutableMapOf<Fork, List<Int?>>()
 
@@ -76,16 +75,26 @@ private data class Owner185(val other: Boolean, val period: Int, val residue: In
 
 private data class Row185(val session: Session185, val right: Int, val wrong: Int)
 
-private fun study185(repair: Boolean) {
-    val cache = Predictions185()
-    val original = ((121..180) + (229..239)).filter { it != 232 }.map(S::split)
-    fun usable(f: Fork) = cache.options(f).let { null !in it && it.distinct().size == 2 }
+private fun Predictions185.usable(f: Fork) = options(f).let { null !in it && it.distinct().size == 2 }
+
+private fun study185(repair: Boolean, adaptive: Boolean = false) {
+    val all = ((121..180) + (229..239)).map(S::split)
+    val default = all.single { it.amount == 232 }
+    val seeds = if (adaptive) listOf(default, all.first(), all[all.size / 2], all.last()) else listOf(default)
+    val coverage = seeds.associate { seed ->
+        val trial = Predictions185(seed)
+        trial to all.count { it !== seed && trial.usable(it) }
+    }
+    val cache = coverage.maxBy { it.value }.key
+    println("coverage=" + coverage.mapKeys { it.key.seed.amount })
+    val original = all - cache.seed
+    fun usable(f: Fork) = cache.usable(f)
     val pool = original.map { f ->
         if (usable(f) || !repair) f else Fork(f.amount, f.amount - 120, f.amount - 1)
     }
     val changed = pool.indices.count { pool[it] !== original[it] }
-    println("repair=$repair before=" + original.count(::usable) + " after=" + pool.count(::usable) +
-        " changed=$changed hints=" + 2 * (original.size + changed))
+    println("seed=" + cache.seed.amount + " repair=$repair before=" + original.count(::usable) + " after=" + pool.count(::usable) +
+        " changed=$changed hints=" + 2 * (original.size * seeds.size + changed))
     for (f in pool) check(f.owner(false) != f.owner(true))
     val test = (181..228).map(S::split)
     check(pool.size == 70 && (pool + test).distinctBy { it.amount }.size == 118)
@@ -123,7 +132,7 @@ private fun study185(repair: Boolean) {
                 if (kind == "base" || kind == "five" || wide && kind == "offset") check(errors == 0)
                 val total = 48 * rows.size
                 val path = if (kind == "five") " path=" + rows.single().session.asked else ""
-                println("repair=$repair wide=$wide balance=$balanced reverse=$reverse $kind full=" +
+                println("seed=" + cache.seed.amount + " repair=$repair wide=$wide balance=$balanced reverse=$reverse $kind full=" +
                     rows.count { it.right == 48 } + "/" + rows.size + " advice=$accepted/$errors/" +
                     (total - accepted - errors) + " questions=" + rows.sumOf { it.session.asked.size } +
                     " predictions=" + rows.sumOf { it.session.predictions } + path)
@@ -134,6 +143,15 @@ private fun study185(repair: Boolean) {
 
 
 fun main() {
+    // Именно этот признак входит в перебор min(a+a,b) из StepPreference.
+    val extra = S.split(232).ask(true)
+    fun same(v: IntChain): Boolean {
+        val (a, b) = v.steps
+        return (minOf(2 * a.n, b.n) == 120) == (b.n == 120)
+    }
+    check((S.history + extra).all { same(it.kept) && same(it.declined) })
+    check(!same(S.split(155).ask(true).declined))
     study185(false)
     study185(true)
+    study185(false, adaptive = true)
 }
