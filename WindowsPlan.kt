@@ -896,9 +896,11 @@ private fun checkStudyWindow() {
         SwingUtilities.invokeAndWait { panel.reset.doClick(0) }
         check("своей инициативе" in turn("Кузница зависла."))
         check(reads.get() == 4)
-        val unfinished = book.begin(OrderJournal.Kind.CHAIN)
+        // Число проб из самоисследования может встретиться и внутри номера
+        // квитанции. Проверяем ответ отдельно от обоих упоминаний номера.
+        val unfinished = book.begin(OrderJournal.Kind.CHAIN, "00000584-0000-4000-8000-000000000001")
         val pending = turn("Квитанция ${unfinished.id}")
-        check("неизвестен" in pending && "584" !in pending)
+        check(unfinished.id in pending && "неизвестен" in pending && "584" !in pending.replace(unfinished.id, ""))
         check("нет подтверждённого итога" in turn("Проверь любопытство"))
         check("Учту" !in turn("Подтверждаю"))
         val count = reads.get()
